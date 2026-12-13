@@ -70,6 +70,10 @@ Crea un archivo `.env` en la raíz del proyecto con la siguiente configuración:
 # Ruta base donde se desplegarán las aplicaciones
 PUBLIC_PATH=/var/www/html
 
+# Secreto compartido con los webhooks de GitHub (despliegue automático al hacer push).
+# Sin él, /api/webhooks/github rechaza todas las peticiones.
+GITHUB_WEBHOOK_SECRET=un-secreto-largo-y-aleatorio
+
 # Otras configuraciones opcionales...
 \`\`\`
 
@@ -92,6 +96,8 @@ Con la configuración `PUBLIC_PATH=/var/www/html`, las aplicaciones se desplegar
    - **Repositorio Git**: URL del repositorio (HTTPS)
    - **Hostname**: Dominio donde se servirá la aplicación (el directorio se calculará automáticamente)
    - **Base de datos**: Nombre de la BD si es necesaria (opcional)
+   - **Rama**: rama a desplegar (vacío = rama por defecto del repositorio)
+   - **Desplegar automáticamente**: despliega al hacer push a esa rama (ver [Despliegue automático](#despliegue-automático-webhook-de-github))
    - **Carpeta de build**: solo para proyectos npm; carpeta que genera `npm run build` (opcional, se autodetecta)
    - **Archivo .env**: Configuración de entorno
 
@@ -122,6 +128,35 @@ Se usa el primero que coincida, comprobando la raíz del repositorio:
 Los proyectos Node solo pueden ser **sitios estáticos** (SPA o generadores estáticos):
 Apache sirve `public/` y no se arranca ningún proceso Node. Node 22 se descarga
 automáticamente en `bin/` la primera vez.
+
+### Despliegue automático (webhook de GitHub)
+
+Una app con **Desplegar automáticamente** activado (`auto_deploy: true` en el descriptor) se
+despliega cada vez que GitHub notifica un push a su rama. Si la app no fija rama, se usa la rama
+por defecto del repositorio.
+
+1. Define `GITHUB_WEBHOOK_SECRET` en el `.env` del servidor.
+2. Activa el despliegue automático en la app (formulario web o descriptor).
+3. Crea el webhook en el repositorio de GitHub (*Settings → Webhooks → Add webhook*):
+   - **Payload URL**: `https://<servidor>/api/webhooks/github`
+   - **Content type**: `application/json`
+   - **Secret**: el valor de `GITHUB_WEBHOOK_SECRET`
+   - **Events**: *Just the push event*
+
+   `swarm webhook <app>` muestra la URL exacta y un comando `gh api` para crearlo.
+
+Funcionamiento:
+
+- La petición se valida con la firma `X-Hub-Signature-256`; sin firma válida se responde 401.
+- Se despliegan las apps con despliegue automático cuyo repositorio (da igual si es HTTPS o SSH,
+  con o sin `.git`) y rama coinciden con el push. Se ignoran los tags y los borrados de rama.
+- El webhook responde enseguida (202) y el despliegue sigue en segundo plano (`php deploy.php <id>`),
+  porque GitHub corta a los 10 segundos. El resultado aparece en los logs de despliegue de la app,
+  con el commit y quién hizo el push.
+- No se ejecutan a la vez dos despliegues de la misma app: el siguiente espera a que termine el anterior.
+- Al crear el webhook, GitHub envía un `ping`; en *Recent Deliveries* debe verse `200` con `{"message":"pong"}`.
+
+El servidor tiene que ser accesible desde internet para que GitHub pueda llamarlo.
 
 ### Ver logs de despliegue
 
@@ -156,6 +191,7 @@ swarm credentials add github-personal --from-gh   # registra el token de GitHub 
 swarm apps push mi-app.swarm.yaml                 # crea o actualiza la app a partir del descriptor
 swarm apps deploy mi-app
 swarm apps logs mi-app
+swarm webhook mi-app                              # cómo activar el despliegue automático al hacer push
 swarm cheatsheet                                  # chuleta completa
 ```
 
@@ -171,6 +207,8 @@ app:
   repository: https://github.com/org/mi-app.git
   hostname: mi-app.example.com     # el directorio se calcula a partir del hostname
   workspace: personal/apps         # opcional; los niveles que falten se crean
+  branch: main                     # opcional; por defecto, la rama por defecto del repo
+  auto_deploy: true                # desplegar al hacer push a esa rama (webhook de GitHub)
   git_credential: github-personal  # nombre de una credencial (swarm credentials list)
   database_id: 3                   # opcional
   build:
@@ -255,6 +293,7 @@ swarm mcp config      # configuración para Claude Desktop, Cursor y VS Code
 - `PUT /api/apps/{id}` - Actualizar aplicación
 - `DELETE /api/apps/{id}` - Eliminar aplicación
 - `POST /api/apps/{id}/deploy` - Desplegar aplicación
+- `POST /api/webhooks/github` - Webhook de GitHub (sin sesión; autenticado por firma HMAC)
 - `GET /api/apps/{id}/logs` - Obtener logs
 
 ## Configuración avanzada

@@ -153,7 +153,7 @@ class GitCredentialManager {
     
     public function buildGitUrl($repository, $credential) {
         if (!$credential) {
-            return $repository; // Repositorio público
+            return ['', $repository]; // Repositorio público: sin entorno de credenciales
         }
 
         $parsedUrl = parse_url($repository);

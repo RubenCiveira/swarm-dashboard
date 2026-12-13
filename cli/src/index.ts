@@ -10,6 +10,7 @@ import { registerAppsDelete } from './commands/apps-delete.js';
 import { registerAppsClean }  from './commands/apps-clean.js';
 import { registerCredentials } from './commands/credentials.js';
 import { registerMcp, USAGE } from './commands/mcp.js';
+import { registerWebhook }    from './commands/webhook.js';
 
 const program = new Command();
 
@@ -34,6 +35,7 @@ registerAppsClean(appsCmd);
 
 registerCredentials(program);
 registerMcp(program);
+registerWebhook(program);
 
 program
   .command('cheatsheet')

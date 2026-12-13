@@ -51,12 +51,16 @@ class AppManager {
                 return ['success' => false, 'message' => 'Faltan campos obligatorios'];
             }
             
+            if (!self::isValidBranch($data['branch'] ?? null)) {
+                return ['success' => false, 'message' => 'Nombre de rama no válido'];
+            }
+
             // Calcular directorio automáticamente basado en hostname
             $directory = ConfigManager::getDirectoryForHostname($data['hostname']);
         
             $stmt = $this->db->prepare("
-                INSERT INTO apps (name, repository, hostname, directory, database_id, config_maps, git_credential_id, custom_git_token, log_type, log_path, trace_type, trace_path, cron_path, cron_period, workspace_id, build_output) 
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO apps (name, repository, hostname, directory, database_id, config_maps, git_credential_id, custom_git_token, log_type, log_path, trace_type, trace_path, cron_path, cron_period, workspace_id, build_output, branch, auto_deploy) 
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ");
             
             // Encriptar token personalizado si existe
@@ -82,6 +86,8 @@ class AppManager {
                 $data['cron_period'] ?? null,
                 $workspaceId,
                 self::normalizeBuildOutput($data['build_output'] ?? null),
+                self::normalizeBranch($data['branch'] ?? null),
+                self::toFlag($data['auto_deploy'] ?? false),
             ]);
             
             $appId = $this->db->lastInsertId();
@@ -110,13 +116,16 @@ class AppManager {
     
     public function updateApp($id, $data) {
         try {
+            if (!self::isValidBranch($data['branch'] ?? null)) {
+                return ['success' => false, 'message' => 'Nombre de rama no válido'];
+            }
             // Calcular directorio automáticamente basado en hostname
             $directory = ConfigManager::getDirectoryForHostname($data['hostname']);
             
             $stmt = $this->db->prepare("
                 UPDATE apps 
                 SET name = ?, repository = ?, hostname = ?, directory = ?, 
-                    database_id = ?, config_maps = ?, git_credential_id = ?, custom_git_token = ?, log_type = ?, log_path = ?, trace_type = ?, trace_path = ?, cron_path = ?, cron_period = ?, workspace_id = ?, build_output = ?, updated_at = CURRENT_TIMESTAMP
+                    database_id = ?, config_maps = ?, git_credential_id = ?, custom_git_token = ?, log_type = ?, log_path = ?, trace_type = ?, trace_path = ?, cron_path = ?, cron_period = ?, workspace_id = ?, build_output = ?, branch = ?, auto_deploy = ?, updated_at = CURRENT_TIMESTAMP
                 WHERE id = ?
             ");
             $customToken = null;
@@ -141,6 +150,8 @@ class AppManager {
                 $data['cron_period'] ?? null,
                 $workspaceId,
                 self::normalizeBuildOutput($data['build_output'] ?? null),
+                self::normalizeBranch($data['branch'] ?? null),
+                self::toFlag($data['auto_deploy'] ?? false),
                 $id
             ]);
             
@@ -160,6 +171,30 @@ class AppManager {
             return null;
         }
         return $value;
+    }
+
+    /** Rama vacía → NULL (rama por defecto del repo). */
+    private static function normalizeBranch($value): ?string {
+        $value = trim((string)($value ?? ''));
+        return $value === '' ? null : $value;
+    }
+
+    /** Nombres de rama seguros para pasar a git: sin espacios, "..", ni caracteres de shell. */
+    public static function isValidBranch($value): bool {
+        $value = trim((string)($value ?? ''));
+        if ($value === '') {
+            return true;
+        }
+        return (bool)preg_match('#^[A-Za-z0-9._/-]+$#', $value)
+            && !str_contains($value, '..')
+            && !str_starts_with($value, '-')
+            && !str_starts_with($value, '/')
+            && !str_ends_with($value, '/')
+            && !str_ends_with($value, '.lock');
+    }
+
+    private static function toFlag($value): int {
+        return filter_var($value, FILTER_VALIDATE_BOOLEAN) ? 1 : 0;
     }
 
     public function deleteApp($id) {
@@ -231,13 +266,28 @@ class AppManager {
         ];
     }
 
-    public function deployApp($id) {
+    /**
+     * @param string|null $trigger Origen del despliegue para el log (p. ej. "push de GitHub abc123 por usuario").
+     */
+    public function deployApp($id, ?string $trigger = null) {
         $app = $this->getApp($id);
         if (!$app) {
             return ['success' => false, 'message' => 'Aplicación no encontrada'];
         }
-        
+
+        // Un despliegue a la vez por app (manual, CLI o webhook): el siguiente espera a que acabe.
+        // El bloqueo se libera solo al salir de la función, al liberarse $lock.
+        $lock = fopen(sys_get_temp_dir() . "/swarm-deploy-{$app['id']}.lock", 'c');
+        if ($lock) {
+            flock($lock, LOCK_EX);
+        }
+
         $logContent = "Iniciando despliegue para {$app['name']}\n";
+        if ($trigger) {
+            $logContent .= "Origen: {$trigger}\n";
+        }
+        $branch = !empty($app['branch']) && self::isValidBranch($app['branch']) ? $app['branch'] : null;
+        $logContent .= "Rama: " . ($branch ?? 'por defecto del repositorio') . "\n";
         
         try {
             // Obtener configuración de PHP
@@ -307,9 +357,27 @@ class AppManager {
                 $output = shell_exec("cd {$app['directory']} && ".$envGit . " git fetch origin 2>&1");
                 $logContent .= "Obteniendo información del remoto:\n$output\n";
 
-                // Resetear cambios locales y actualizar
-                $output = shell_exec("cd {$app['directory']} && ".$envGit . " git reset --hard origin/HEAD 2>&1 && ".$envGit . " git pull origin 2>&1");
-                $logContent .= "Reseteando y actualizando repositorio:\n$output\n";
+                // Rama a desplegar: la configurada o la rama por defecto del remoto
+                $target = $branch;
+                if (!$target) {
+                    shell_exec("cd {$app['directory']} && ".$envGit . " git remote set-head origin --auto 2>&1");
+                    $head = trim((string)shell_exec("cd {$app['directory']} && git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null"));
+                    $target = str_starts_with($head, 'origin/') ? substr($head, 7) : null;
+                }
+                if (!$target) {
+                    throw new Exception("No se pudo determinar la rama por defecto del repositorio remoto");
+                }
+                $qBranch = escapeshellarg($target);
+                $qRemote = escapeshellarg("origin/{$target}");
+                exec("cd {$app['directory']} && git rev-parse --verify --quiet {$qRemote} 2>&1", $ignored, $code);
+                if ($code !== 0) {
+                    throw new Exception("La rama '{$target}' no existe en el repositorio remoto");
+                }
+                // Resetear cambios locales y situarse en la rama
+                $output = shell_exec("cd {$app['directory']} && git reset --hard 2>&1 && git checkout -B {$qBranch} {$qRemote} 2>&1 && git reset --hard {$qRemote} 2>&1");
+                $logContent .= "Reseteando y actualizando repositorio (rama {$target}):\n$output\n";
+                $commit = trim((string)shell_exec("cd {$app['directory']} && git log -1 --format='%h %s' 2>&1"));
+                $logContent .= "Commit desplegado: {$commit}\n";
 
                 // Verificar el estado final
                 $status = shell_exec("cd {$app['directory']} && ".$envGit . " git status --porcelain 2>&1");
@@ -320,20 +388,24 @@ class AppManager {
                 }
             } else {
                 // Clonar repositorio
-                $output = shell_exec($envGit . " git clone {$gitUrl} {$app['directory']} 2>&1");
+                $branchArg = $branch ? '-b ' . escapeshellarg($branch) . ' ' : '';
+                $output = shell_exec($envGit . " git clone {$branchArg}{$gitUrl} {$app['directory']} 2>&1");
                 $logContent .= "Clonando repositorio:\n$output\n";
+                if (!file_exists($app['directory'] . '/.git')) {
+                    throw new Exception("No se pudo clonar el repositorio");
+                }
             }
             
             // Procesar archivo .env con variables de plantilla
             $this->deployConfigMaps($app, $database);
             if (file_exists($app['directory'] . '/composer.json')) {
-                require_once '../src/deployer/DeployComposer.php';
+                require_once __DIR__ . '/deployer/DeployComposer.php';
                 $logContent .= deployWithComposer($app);
             } else if( file_exists($app['directory'] . '/angular.json')) {
-                require_once '../src/deployer/DeployAngular.php';
+                require_once __DIR__ . '/deployer/DeployAngular.php';
                 $logContent .= deployWithAngular($app);
             } else if (file_exists($app['directory'] . '/package.json')) {
-                require_once '../src/deployer/DeployNpm.php';
+                require_once __DIR__ . '/deployer/DeployNpm.php';
                 $logContent .= deployWithNpm($app);
             }
             $this->deployConfigMaps($app, $database);

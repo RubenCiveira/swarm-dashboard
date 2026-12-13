@@ -7,6 +7,7 @@ require_once '../src/WorkspaceManager.php';
 require_once '../src/Access.php';
 require_once '../src/ApiTokenMiddleware.php';
 require_once '../src/AuthController.php';
+require_once '../src/GithubWebhook.php';
 
 use Slim\Factory\AppFactory;
 use Psr\Http\Message\ResponseInterface as Response;
@@ -88,6 +89,19 @@ $app->get('/api/traces/{id}', function (Request $request, Response $response, $a
 
 // Auth routes
 $app->get('/auth/approve/{code}', fn($req, $res, $args) => $authController->approvePage($req, $res, $args));
+// Webhook de GitHub: despliegue automático al hacer push (ver README)
+$app->post('/api/webhooks/github', function (Request $request, Response $response) use ($database) {
+    $webhook = new GithubWebhook($database->getPdo(), ConfigManager::get('GITHUB_WEBHOOK_SECRET'));
+    [$status, $body] = $webhook->handle(
+        (string)$request->getBody(),
+        $request->getHeaderLine('X-GitHub-Event'),
+        $request->getHeaderLine('X-Hub-Signature-256'),
+        $request->getHeaderLine('Content-Type'),
+    );
+    $response->getBody()->write(json_encode($body));
+    return $response->withHeader('Content-Type', 'application/json')->withStatus($status);
+});
+
 $app->get('/api/auth/login-request', fn($req, $res) => $authController->createLoginRequest($req, $res));
 $app->post('/api/auth/login-request/{code}/poll', fn($req, $res, $args) => $authController->pollLoginRequest($req, $res, $args));
 $app->post('/api/auth/login-request/{code}/approve', fn($req, $res, $args) => $authController->approveLoginRequest($req, $res, $args));

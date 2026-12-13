@@ -1455,6 +1455,25 @@
               </div>
 
               <div class="form-group">
+                <label for="app-branch" class="form-label">Rama</label>
+                <input
+                  type="text"
+                  id="app-branch"
+                  class="form-input"
+                  placeholder="Rama por defecto del repositorio"
+                />
+                <label style="display:flex;align-items:center;gap:8px;margin-top:8px;cursor:pointer">
+                  <input type="checkbox" id="app-auto-deploy" />
+                  Desplegar automáticamente al hacer push a esta rama
+                </label>
+                <small>
+                  Requiere un webhook en GitHub hacia
+                  <strong id="app-webhook-url" style="color:var(--text-code);font-family:var(--font-mono)"></strong>
+                  con el secreto <code>GITHUB_WEBHOOK_SECRET</code> del .env (evento: push).
+                </small>
+              </div>
+
+              <div class="form-group">
                 <label for="app-build-output" class="form-label">Carpeta de build (proyectos npm)</label>
                 <input
                   type="text"
@@ -2713,6 +2732,9 @@
         document.getElementById("app-modal").style.display = "block";
       }
 
+      document.getElementById("app-webhook-url").textContent =
+        new URL("./api/webhooks/github", window.location.href).href;
+
       async function editApp(id) {
         try {
           const response = await fetch(`./api/apps/${id}`);
@@ -2740,6 +2762,8 @@
           document.getElementById("app-trace-type").value = app.trace_type;
           document.getElementById("app-trace-path").value = app.trace_path;
           document.getElementById("app-build-output").value = app.build_output || "";
+          document.getElementById("app-branch").value = app.branch || "";
+          document.getElementById("app-auto-deploy").checked = Number(app.auto_deploy) === 1;
           document.getElementById("configMapInput").value = app.config_maps;
           document.getElementById("app-workspace").value = app.workspace_id || "";
 
@@ -3156,6 +3180,8 @@
             trace_type: document.getElementById("app-trace-type").value,
             trace_path: document.getElementById("app-trace-path").value,
             build_output: document.getElementById("app-build-output").value || null,
+            branch: document.getElementById("app-branch").value.trim() || null,
+            auto_deploy: document.getElementById("app-auto-deploy").checked,
             database_id: document.getElementById("app-database").value || null,
             config_maps:
               document.getElementById("configMapInput").value || null,

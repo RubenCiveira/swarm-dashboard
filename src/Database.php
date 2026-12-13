@@ -24,6 +24,7 @@ class Database
             '2.2.0' => $this->v2_2_0(),
             '2.3.0' => $this->v2_3_0(),
             '2.4.0' => $this->v2_4_0(),
+            '2.5.0' => $this->v2_5_0(),
         ]);
         $this->applyMigrations();
     }
@@ -291,6 +292,16 @@ class Database
     {
         // Carpeta de salida de "npm run build" (relativa al repo); NULL = autodetectar
         return "ALTER TABLE apps ADD COLUMN build_output TEXT DEFAULT NULL;";
+    }
+
+    private function v2_5_0(): string
+    {
+        // branch: rama a desplegar (NULL = rama por defecto del repo)
+        // auto_deploy: desplegar al recibir un push de GitHub en esa rama (webhook)
+        return <<<SQL
+            ALTER TABLE apps ADD COLUMN branch TEXT DEFAULT NULL;
+            ALTER TABLE apps ADD COLUMN auto_deploy INTEGER NOT NULL DEFAULT 0;
+            SQL;
     }
 
 }

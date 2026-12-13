@@ -57,9 +57,11 @@ class Access implements MiddlewareInterface
         if ($request->getAttribute('api_user') !== null) {
             return $handler->handle($request);
         }
-        // El CLI necesita llamar a estos endpoints sin sesión para iniciar el flujo de login
+        // Endpoints sin sesión: inicio del login del CLI y webhooks
         $publicApiRoutes = [
             $this->basePath . '/api/auth/login-request',
+            // GitHub no tiene sesión: el webhook se autentica con su firma HMAC (GITHUB_WEBHOOK_SECRET)
+            $this->basePath . '/api/webhooks/github',
         ];
         foreach ($publicApiRoutes as $publicRoute) {
             if (str_starts_with($route, $publicRoute)) {

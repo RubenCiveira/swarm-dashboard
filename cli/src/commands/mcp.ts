@@ -40,6 +40,7 @@ swarm apps push <fichero> [--dry-run] [--create-only|--update-only]
 swarm apps deploy <app>
 swarm apps logs <app> [-n N]
 swarm apps clean <app> [-y]  |  swarm apps delete <app> [-y]
+swarm webhook [app]          # configurar despliegue automático al hacer push
 
 ## Descriptor (<app>.swarm.yaml)
 version: "1"
@@ -49,6 +50,8 @@ app:
   hostname: mi-app.example.com    # el directorio lo calcula el servidor a partir del hostname
   directory: /var/www/mi-app      # informativo (lo devuelve pull)
   workspace: personal/apps        # opcional, se crea si no existe
+  branch: main                    # opcional: rama a desplegar (por defecto la del repo)
+  auto_deploy: true               # desplegar al hacer push a esa rama (webhook de GitHub)
   git_credential: github-personal # nombre de "swarm credentials list"
   database_id: 3                  # opcional
   log:    { type: mono-json, path: var/log/app.log }
@@ -68,6 +71,13 @@ angular.json   → npm install + ng build --configuration=production → public/
 package.json   → npm ci (o npm install) + npm run build → public/
 otro           → solo se clona el repo
 Solo sitios estáticos: no se arranca ningún proceso Node.
+
+## Despliegue automático (webhook de GitHub)
+1. En el .env del servidor: GITHUB_WEBHOOK_SECRET=<secreto largo>
+2. En el descriptor: branch: main   auto_deploy: true    → swarm apps push
+3. swarm webhook <app>    # muestra la URL y el comando gh para crear el webhook
+Cada push a la rama despliega en segundo plano; resultado en swarm apps logs <app>.
+Solo despliega apps con auto_deploy: true cuyo repo y rama coincidan con el push.
 
 ## Proyectos npm / TypeScript (Vite, React, Vue, Svelte, Astro estático...)
 - Requiere el script "build" en package.json; se instalan también devDependencies.

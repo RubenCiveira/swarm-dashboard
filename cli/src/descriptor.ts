@@ -19,6 +19,8 @@ export interface ApiApp {
   cron_path: string | null;
   cron_period: string | null;
   build_output: string | null;
+  branch: string | null;
+  auto_deploy: number | null;
   status: string;
   last_deployment: string | null;
 }
@@ -32,6 +34,8 @@ export interface AppDescriptor {
     hostname: string;
     directory: string;
     workspace?: string;          // workspace path, e.g. "personal" or "personal/apps"
+    branch?: string;             // branch to deploy (default: repository default branch)
+    auto_deploy?: boolean;       // deploy on GitHub push to that branch (webhook)
     git_credential?: string;     // credential name (swarm credentials list); takes precedence over git_credential_id
     git_credential_id?: number | null;
     database_id?: number | null;
@@ -65,6 +69,8 @@ export function apiAppToDescriptor(app: ApiApp): AppDescriptor {
   };
 
   if (app.workspace_name)            descriptor.app.workspace          = app.workspace_name;
+  if (app.branch)                    descriptor.app.branch             = app.branch;
+  if (Number(app.auto_deploy) === 1) descriptor.app.auto_deploy        = true;
   if (app.git_credential_id != null) descriptor.app.git_credential_id = app.git_credential_id;
   if (app.database_id != null)       descriptor.app.database_id        = app.database_id;
 
@@ -111,6 +117,8 @@ export function descriptorToApiPayload(
     cron_path:         app.cron?.path   ?? null,
     cron_period:       app.cron?.period ?? null,
     build_output:      app.build?.output ?? null,
+    branch:            app.branch ?? null,
+    auto_deploy:       app.auto_deploy === true,
     config_maps:       app.config_maps ? JSON.stringify(app.config_maps) : '',
   };
 }
