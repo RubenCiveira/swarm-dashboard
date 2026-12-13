@@ -17,6 +17,10 @@ class ApiTokenMiddleware implements MiddlewareInterface
         if (!str_starts_with($authorization, 'Bearer ')) {
             return $handler->handle($request);
         }
+        // /api/ci/* usa tokens de despliegue por repositorio (swd_...), validados en CiController
+        if (str_contains($request->getUri()->getPath(), '/api/ci/')) {
+            return $handler->handle($request);
+        }
 
         $token = substr($authorization, 7);
         $row = $this->findToken($token);

@@ -41,6 +41,7 @@ swarm apps deploy <app>
 swarm apps logs <app> [-n N]
 swarm apps clean <app> [-y]  |  swarm apps delete <app> [-y]
 swarm webhook <app> [--create]   # webhook de GitHub para desplegar al hacer push
+swarm ci setup <app> [--print]   # GitHub Action de despliegue con condiciones previas
 
 ## Descriptor (<app>.swarm.yaml)
 version: "1"
@@ -79,6 +80,14 @@ Solo sitios estáticos: no se arranca ningún proceso Node.
    (sin --create solo muestra la URL y el comando gh)
 Cada push a la rama despliega en segundo plano; resultado en swarm apps logs <app>.
 Solo despliega apps con auto_deploy: true cuyo repo y rama coincidan con el push.
+
+## Despliegue desde GitHub Actions (con condiciones previas)
+cd <checkout del repo> && swarm ci setup <app>
+  → secreto SWARM_DEPLOY_TOKEN en GitHub (gh) + .github/workflows/swarm-deploy-<app>.yml
+  → añade tus condiciones en el job deploy (needs: [test], environment...) y haz push
+swarm ci token <app>        # token del repo (también en el formulario de la app)
+El token se deriva del repo y del secreto del servidor: solo despliega apps de ese repo.
+Despliega el commit exacto del workflow; si la app tiene auto_deploy, desactívalo.
 
 ## Proyectos npm / TypeScript (Vite, React, Vue, Svelte, Astro estático...)
 - Requiere el script "build" en package.json; se instalan también devDependencies.

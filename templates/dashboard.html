@@ -1473,6 +1473,27 @@
                 </small>
               </div>
 
+              <div class="form-group" id="app-deploy-token-group" style="display:none">
+                <label for="app-deploy-token" class="form-label">Token de despliegue (GitHub Actions)</label>
+                <div style="display:flex;gap:8px">
+                  <input
+                    type="password"
+                    id="app-deploy-token"
+                    class="form-input"
+                    readonly
+                    autocomplete="off"
+                    style="font-family:var(--font-mono)"
+                  />
+                  <button type="button" class="btn btn-secondary" onclick="toggleDeployToken()">Ver</button>
+                  <button type="button" class="btn btn-secondary" onclick="copyDeployToken()">Copiar</button>
+                </div>
+                <small>
+                  Derivado del repositorio y del secreto del servidor: solo permite desplegar apps de este repositorio.
+                  Guárdalo como secreto <code>SWARM_DEPLOY_TOKEN</code> del repo, o ejecuta
+                  <code>swarm ci setup &lt;app&gt;</code> para crear la GitHub Action desde la consola.
+                </small>
+              </div>
+
               <div class="form-group">
                 <label for="app-build-output" class="form-label">Carpeta de build (proyectos npm)</label>
                 <input
@@ -2726,6 +2747,7 @@
       function openCreateModal() {
         currentAppId = null;
         document.getElementById("modal-title").textContent = "Nueva Aplicación";
+        document.getElementById("app-deploy-token-group").style.display = "none";
         document.getElementById("app-form").reset();
         document.getElementById("new-database-form").style.display = "none";
 
@@ -2734,6 +2756,34 @@
 
       document.getElementById("app-webhook-url").textContent =
         new URL("./api/webhooks/github", window.location.href).href;
+
+      async function loadDeployToken(id) {
+        const group = document.getElementById("app-deploy-token-group");
+        const input = document.getElementById("app-deploy-token");
+        input.type = "password";
+        input.value = "";
+        group.style.display = "none";
+        try {
+          const res = await fetch(`./api/apps/${id}/deploy-token`);
+          if (!res.ok) return;
+          const data = await res.json();
+          input.value = data.token;
+          group.style.display = "";
+        } catch (e) {
+          /* sin token: el campo queda oculto */
+        }
+      }
+
+      function toggleDeployToken() {
+        const input = document.getElementById("app-deploy-token");
+        input.type = input.type === "password" ? "text" : "password";
+      }
+
+      async function copyDeployToken() {
+        const value = document.getElementById("app-deploy-token").value;
+        if (!value) return;
+        await navigator.clipboard.writeText(value);
+      }
 
       async function editApp(id) {
         try {
@@ -2764,6 +2814,7 @@
           document.getElementById("app-build-output").value = app.build_output || "";
           document.getElementById("app-branch").value = app.branch || "";
           document.getElementById("app-auto-deploy").checked = Number(app.auto_deploy) === 1;
+          loadDeployToken(id);
           document.getElementById("configMapInput").value = app.config_maps;
           document.getElementById("app-workspace").value = app.workspace_id || "";
 
@@ -3642,6 +3693,7 @@
         completedTabs.clear();
 
         document.getElementById("modal-title").textContent = "Nueva Aplicación";
+        document.getElementById("app-deploy-token-group").style.display = "none";
         document.getElementById("app-form").reset();
         document.getElementById("new-database-form").style.display = "none";
 

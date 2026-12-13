@@ -25,6 +25,7 @@ class Database
             '2.3.0' => $this->v2_3_0(),
             '2.4.0' => $this->v2_4_0(),
             '2.5.0' => $this->v2_5_0(),
+            '2.6.0' => $this->v2_6_0(),
         ]);
         $this->applyMigrations();
     }
@@ -301,6 +302,26 @@ class Database
         return <<<SQL
             ALTER TABLE apps ADD COLUMN branch TEXT DEFAULT NULL;
             ALTER TABLE apps ADD COLUMN auto_deploy INTEGER NOT NULL DEFAULT 0;
+            SQL;
+    }
+
+    private function v2_6_0(): string
+    {
+        // Despliegues en segundo plano (webhook y GitHub Actions), consultables por id
+        return <<<SQL
+            CREATE TABLE IF NOT EXISTS deploy_jobs (
+                id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                app_id      INTEGER NOT NULL REFERENCES apps(id),
+                sha         TEXT DEFAULT NULL,
+                trigger     TEXT DEFAULT NULL,
+                status      TEXT NOT NULL DEFAULT 'queued',  -- queued | running | success | failed | skipped
+                message     TEXT DEFAULT NULL,
+                log         TEXT DEFAULT NULL,
+                created_at  TEXT NOT NULL DEFAULT (datetime('now')),
+                started_at  TEXT DEFAULT NULL,
+                finished_at TEXT DEFAULT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_deploy_jobs_app ON deploy_jobs(app_id);
             SQL;
     }
 

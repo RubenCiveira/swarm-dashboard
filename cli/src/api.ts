@@ -259,3 +259,19 @@ export async function deleteCredential(client: AxiosInstance, nameOrId: string |
   const res = await client.delete<ActionResult>(`/api/git-credentials/${cred.id}`);
   return { ...res.data, name: cred.name };
 }
+
+// ─── CI (GitHub Actions) ─────────────────────────────────────────────────────
+
+export interface DeployTokenInfo {
+  app: string;
+  repository: string;
+  branch: string | null;
+  auto_deploy: boolean;
+  token: string;
+}
+
+/** Token de despliegue derivado del repositorio de la app (para el secreto SWARM_DEPLOY_TOKEN). */
+export async function getDeployToken(client: AxiosInstance, nameOrId: string | number): Promise<DeployTokenInfo> {
+  const { id } = await resolveApp(client, nameOrId);
+  return (await client.get<DeployTokenInfo>(`/api/apps/${id}/deploy-token`)).data;
+}

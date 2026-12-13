@@ -62,6 +62,8 @@ class Access implements MiddlewareInterface
             $this->basePath . '/api/auth/login-request',
             // GitHub no tiene sesión: el webhook se autentica con su firma HMAC (GITHUB_WEBHOOK_SECRET)
             $this->basePath . '/api/webhooks/github',
+            // GitHub Actions: se autentica con el token de despliegue del repositorio (CiController)
+            $this->basePath . '/api/ci/',
         ];
         foreach ($publicApiRoutes as $publicRoute) {
             if (str_starts_with($route, $publicRoute)) {

@@ -8,6 +8,7 @@ require_once '../src/Access.php';
 require_once '../src/ApiTokenMiddleware.php';
 require_once '../src/AuthController.php';
 require_once '../src/GithubWebhook.php';
+require_once '../src/CiController.php';
 
 use Slim\Factory\AppFactory;
 use Psr\Http\Message\ResponseInterface as Response;
@@ -89,6 +90,12 @@ $app->get('/api/traces/{id}', function (Request $request, Response $response, $a
 
 // Auth routes
 $app->get('/auth/approve/{code}', fn($req, $res, $args) => $authController->approvePage($req, $res, $args));
+// CI (GitHub Actions): token de despliegue por repositorio, ver README
+$ciController = new CiController($database->getPdo());
+$app->post('/api/ci/deploy', fn($req, $res) => $ciController->deploy($req, $res));
+$app->get('/api/ci/deployments/{id}', fn($req, $res, $args) => $ciController->status($req, $res, $args));
+$app->get('/api/apps/{id}/deploy-token', fn($req, $res, $args) => $ciController->tokenForApp($req, $res, $args));
+
 // Webhook de GitHub: despliegue automático al hacer push (ver README)
 $app->post('/api/webhooks/github', function (Request $request, Response $response) use ($database) {
     $webhook = new GithubWebhook($database->getPdo(), ConfigManager::get('GITHUB_WEBHOOK_SECRET'));

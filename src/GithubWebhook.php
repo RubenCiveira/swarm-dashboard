@@ -1,5 +1,7 @@
 <?php
 
+require_once __DIR__ . '/DeployQueue.php';
+
 /**
  * Recibe webhooks de GitHub y lanza el despliegue de las apps afectadas.
  *
@@ -10,12 +12,14 @@
  */
 class GithubWebhook
 {
-    /** @var callable(int $appId, string $trigger): void */
+    /** @var callable(int $appId, string $trigger, ?string $sha): mixed */
     private $launcher;
 
     public function __construct(private PDO $db, private ?string $secret, ?callable $launcher = null)
     {
-        $this->launcher = $launcher ?? [self::class, 'launchBackgroundDeploy'];
+        $this->launcher = $launcher ?? function (int $appId, string $trigger, ?string $sha) {
+            return (new DeployQueue($this->db))->enqueue($appId, $trigger, $sha);
+        };
     }
 
     /**
@@ -57,7 +61,9 @@ class GithubWebhook
             [$repo['clone_url'] ?? null, $repo['html_url'] ?? null, $repo['ssh_url'] ?? null, $repo['git_url'] ?? null],
         ));
 
-        $sha     = substr((string)($payload['after'] ?? ''), 0, 7);
+        $after   = (string)($payload['after'] ?? '');
+        $fullSha = DeployQueue::isValidSha($after) ? $after : null;
+        $sha     = substr($after, 0, 7);
         $pusher  = $payload['pusher']['name'] ?? $payload['sender']['login'] ?? 'desconocido';
         $trigger = "push de GitHub a {$branch} ({$sha}) por {$pusher}";
 
@@ -70,8 +76,8 @@ class GithubWebhook
             if ($appBranch !== $branch) {
                 continue;
             }
-            ($this->launcher)((int)$app['id'], $trigger);
-            $deployed[] = ['id' => (int)$app['id'], 'name' => $app['name']];
+            $jobId = ($this->launcher)((int)$app['id'], $trigger, $fullSha);
+            $deployed[] = ['id' => (int)$app['id'], 'name' => $app['name'], 'job' => $jobId];
         }
 
         if (!$deployed) {
@@ -123,13 +129,5 @@ class GithubWebhook
         }
         $path = preg_replace('#\.git$#', '', trim($path, '/'));
         return strtolower("{$host}/{$path}");
-    }
-
-    /** Lanza "php deploy.php <id>" desacoplado de la petición HTTP. */
-    public static function launchBackgroundDeploy(int $appId, string $trigger): void
-    {
-        $php    = escapeshellarg(ConfigManager::getPhpExecutable());
-        $script = escapeshellarg(dirname(__DIR__) . '/deploy.php');
-        exec("nohup {$php} {$script} {$appId} " . escapeshellarg($trigger) . ' > /dev/null 2>&1 &');
     }
 }

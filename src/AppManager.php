@@ -267,9 +267,11 @@ class AppManager {
     }
 
     /**
-     * @param string|null $trigger Origen del despliegue para el log (p. ej. "push de GitHub abc123 por usuario").
+     * @param string|null   $trigger    Origen del despliegue para el log (p. ej. "push de GitHub abc123 por usuario").
+     * @param string|null   $sha        Commit exacto a desplegar; debe pertenecer a la rama de la app.
+     * @param callable|null $shouldSkip Se llama con el bloqueo ya tomado; si devuelve un motivo, no se despliega.
      */
-    public function deployApp($id, ?string $trigger = null) {
+    public function deployApp($id, ?string $trigger = null, ?string $sha = null, ?callable $shouldSkip = null) {
         $app = $this->getApp($id);
         if (!$app) {
             return ['success' => false, 'message' => 'Aplicación no encontrada'];
@@ -280,6 +282,13 @@ class AppManager {
         $lock = fopen(sys_get_temp_dir() . "/swarm-deploy-{$app['id']}.lock", 'c');
         if ($lock) {
             flock($lock, LOCK_EX);
+        }
+
+        if ($shouldSkip && ($reason = $shouldSkip())) {
+            return ['success' => true, 'skipped' => true, 'message' => $reason, 'logs' => $reason];
+        }
+        if ($sha !== null && !preg_match('/^[0-9a-f]{7,40}$/i', $sha)) {
+            return ['success' => false, 'message' => "SHA no válido: {$sha}", 'logs' => ''];
         }
 
         $logContent = "Iniciando despliegue para {$app['name']}\n";
@@ -376,8 +385,6 @@ class AppManager {
                 // Resetear cambios locales y situarse en la rama
                 $output = shell_exec("cd {$app['directory']} && git reset --hard 2>&1 && git checkout -B {$qBranch} {$qRemote} 2>&1 && git reset --hard {$qRemote} 2>&1");
                 $logContent .= "Reseteando y actualizando repositorio (rama {$target}):\n$output\n";
-                $commit = trim((string)shell_exec("cd {$app['directory']} && git log -1 --format='%h %s' 2>&1"));
-                $logContent .= "Commit desplegado: {$commit}\n";
 
                 // Verificar el estado final
                 $status = shell_exec("cd {$app['directory']} && ".$envGit . " git status --porcelain 2>&1");
@@ -395,6 +402,24 @@ class AppManager {
                     throw new Exception("No se pudo clonar el repositorio");
                 }
             }
+
+            // Commit concreto (CI / webhook): debe estar en la rama desplegada
+            if ($sha !== null) {
+                $qSha = escapeshellarg($sha);
+                $current = trim((string)shell_exec("cd {$app['directory']} && git rev-parse --abbrev-ref HEAD 2>/dev/null"));
+                exec("cd {$app['directory']} && git cat-file -e {$qSha}^{commit} 2>&1", $ignored, $code);
+                if ($code !== 0) {
+                    throw new Exception("El commit {$sha} no existe en el repositorio");
+                }
+                exec("cd {$app['directory']} && git merge-base --is-ancestor {$qSha} HEAD 2>&1", $ignored, $code);
+                if ($code !== 0) {
+                    throw new Exception("El commit {$sha} no pertenece a la rama {$current}");
+                }
+                $output = shell_exec("cd {$app['directory']} && git reset --hard {$qSha} 2>&1");
+                $logContent .= "Fijando el commit solicitado {$sha}:\n$output\n";
+            }
+            $commit = trim((string)shell_exec("cd {$app['directory']} && git log -1 --format='%h %s' 2>&1"));
+            $logContent .= "Commit desplegado: {$commit}\n";
             
             // Procesar archivo .env con variables de plantilla
             $this->deployConfigMaps($app, $database);

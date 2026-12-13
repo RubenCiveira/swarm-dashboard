@@ -74,6 +74,11 @@ PUBLIC_PATH=/var/www/html
 # Sin él, /api/webhooks/github rechaza todas las peticiones.
 GITHUB_WEBHOOK_SECRET=un-secreto-largo-y-aleatorio
 
+# Secreto con el que se derivan los tokens de despliegue de GitHub Actions (opcional).
+# Si no se define, se genera automáticamente en data/deploy-token.secret.
+# Cambiarlo invalida todos los tokens (hay que repetir "swarm ci setup" en cada repo).
+# DEPLOY_TOKEN_SECRET=
+
 # Otras configuraciones opcionales...
 \`\`\`
 
@@ -97,6 +102,7 @@ Con la configuración `PUBLIC_PATH=/var/www/html`, las aplicaciones se desplegar
    - **Hostname**: Dominio donde se servirá la aplicación (el directorio se calculará automáticamente)
    - **Base de datos**: Nombre de la BD si es necesaria (opcional)
    - **Rama**: rama a desplegar (vacío = rama por defecto del repositorio)
+   - **Token de despliegue** (solo al editar): token para GitHub Actions, ver [Despliegue desde GitHub Actions](#despliegue-desde-github-actions-con-condiciones-previas)
    - **Desplegar automáticamente**: despliega al hacer push a esa rama (ver [Despliegue automático](#despliegue-automático-webhook-de-github))
    - **Carpeta de build**: solo para proyectos npm; carpeta que genera `npm run build` (opcional, se autodetecta)
    - **Archivo .env**: Configuración de entorno
@@ -166,6 +172,41 @@ Funcionamiento:
 
 El servidor tiene que ser accesible desde internet para que GitHub pueda llamarlo.
 
+### Despliegue desde GitHub Actions (con condiciones previas)
+
+En lugar de desplegar en cada push (webhook), un workflow de GitHub Actions puede pedir el
+despliegue solo cuando se cumplen sus condiciones: tests en verde, cambios en ciertas rutas,
+aprobación manual con *environments*, lanzamiento manual...
+
+**Token de despliegue.** Cada repositorio tiene un token propio que no se guarda en ningún sitio:
+se calcula como `HMAC-SHA256(secreto del servidor, URL normalizada del repositorio)`. Solo permite
+desplegar apps de ese repositorio, y no sirve para nada más en el dashboard. Se ve en el formulario de
+la app (*Token de despliegue*) y con `swarm ci token <app>`.
+
+**Configuración desde la consola**, dentro del checkout del repositorio:
+
+```bash
+swarm ci setup mi-app
+```
+
+1. Guarda el token como secreto `SWARM_DEPLOY_TOKEN` del repo (con `gh secret set`, por stdin).
+2. Genera `.github/workflows/swarm-deploy-mi-app.yml`, que se dispara con los push a la rama de la
+   app y con `workflow_dispatch`.
+3. Solo queda añadir las condiciones previas en el workflow (job `deploy` → `needs: [test]`,
+   `environment: production`...) y hacer commit y push.
+
+Opciones: `--print` (muestra el workflow sin tocar nada), `--dir <ruta>`, `--branch <rama>`,
+`--no-secret`, `--force`. Si la app tiene además `auto_deploy`, desactívalo para no desplegar dos veces.
+
+**Qué hace el workflow:**
+
+- `POST /api/ci/deploy` con el commit exacto (`sha`) que ha pasado las condiciones previas. El servidor
+  rechaza commits que no pertenecen a la rama de la app.
+- El servidor pone el despliegue en cola y responde enseguida; el workflow consulta
+  `GET /api/ci/deployments/{id}` hasta que termina, muestra el log y falla si el despliegue falla.
+- Si se encolan varios despliegues de la misma app, se despliega el más reciente y los anteriores se
+  marcan como `skipped`.
+
 ### Ver logs de despliegue
 
 - Haz clic en "Logs" para ver el historial de despliegues
@@ -200,6 +241,7 @@ swarm apps push mi-app.swarm.yaml                 # crea o actualiza la app a pa
 swarm apps deploy mi-app
 swarm apps logs mi-app
 swarm webhook mi-app --create                     # crea el webhook de GitHub (despliegue al hacer push)
+swarm ci setup mi-app                             # o GitHub Action con condiciones previas (desde el checkout)
 swarm cheatsheet                                  # chuleta completa
 ```
 
@@ -302,6 +344,9 @@ swarm mcp config      # configuración para Claude Desktop, Cursor y VS Code
 - `DELETE /api/apps/{id}` - Eliminar aplicación
 - `POST /api/apps/{id}/deploy` - Desplegar aplicación
 - `POST /api/webhooks/github` - Webhook de GitHub (sin sesión; autenticado por firma HMAC)
+- `GET /api/apps/{id}/deploy-token` - Token de despliegue de la app para GitHub Actions
+- `POST /api/ci/deploy` - Encolar un despliegue desde CI (Bearer: token de despliegue del repo)
+- `GET /api/ci/deployments/{id}` - Estado y log de un despliegue encolado (mismo token)
 - `GET /api/apps/{id}/logs` - Obtener logs
 
 ## Configuración avanzada
