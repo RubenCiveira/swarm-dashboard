@@ -32,7 +32,16 @@ function ensureLocalNode(string &$log): array
 
         $log .= "Node y npm instalados localmente en bin/\n";
     }
-    putenv("PATH=$binDir:" . getenv("PATH"));
+    // PHP-FPM arranca sin entorno (clear_env = yes): si no hay PATH, usar el estándar del sistema;
+    // si no, al anteponer bin/ quedaría PATH="bin:" y no se encontrarían git, rm, cp... (código 127).
+    $path = (string)getenv('PATH');
+    if ($path === '') {
+        $path = '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin';
+    }
+    if (!in_array($binDir, explode(':', $path), true)) {   // los workers FPM se reutilizan: no acumular
+        $path = "{$binDir}:{$path}";
+    }
+    putenv("PATH={$path}");
     putenv("HOME=$binDir");
 
     return [$nodeBin, $npmBin];

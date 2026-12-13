@@ -85,6 +85,9 @@ function npmRun(string $cmd, string &$log): void
     if ($output) {
         $log .= implode("\n", $output) . "\n";
     }
+    if ($code === 127) {
+        throw new \RuntimeException("Comando no encontrado (código 127) con PATH=" . getenv('PATH') . ": {$cmd}");
+    }
     if ($code !== 0) {
         throw new \RuntimeException("El comando terminó con código {$code}: {$cmd}");
     }
