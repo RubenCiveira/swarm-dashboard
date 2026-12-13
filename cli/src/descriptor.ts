@@ -39,7 +39,7 @@ export interface AppDescriptor {
     traces?: { type: string; path: string };
     cron?: { path: string; period: string };
     build?: { output?: string };  // npm projects: folder produced by "npm run build" (default: autodetect)
-    config_maps?: Record<string, Record<string, string>>;
+    config_maps?: Record<string, string>;  // file name → file content (supports %PLACEHOLDERS%)
   };
 }
 
@@ -82,7 +82,7 @@ export function apiAppToDescriptor(app: ApiApp): AppDescriptor {
   }
   if (app.config_maps) {
     try {
-      descriptor.app.config_maps = JSON.parse(app.config_maps) as Record<string, Record<string, string>>;
+      descriptor.app.config_maps = JSON.parse(app.config_maps) as Record<string, string>;
     } catch {
       // leave undefined if unparseable
     }

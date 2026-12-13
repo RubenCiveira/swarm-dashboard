@@ -14,6 +14,23 @@ export function registerAppsPush(appsCommand: Command): void {
     .option('--dry-run', 'Mostrar qué se enviaría sin ejecutar cambios')
     .option('--create-only', 'Fallar si la app ya existe')
     .option('--update-only', 'Fallar si la app no existe')
+    .addHelpText('after', `
+El tipo de build se decide al desplegar según la raíz del repo:
+  composer.json → composer install    angular.json → ng build    package.json → npm run build
+
+Proyecto npm/TypeScript (Vite, React, Vue...), ejemplo de descriptor:
+  version: "1"
+  app:
+    name: mi-spa
+    repository: https://github.com/org/mi-spa.git
+    hostname: mi-spa.example.com
+    git_credential: github-personal
+    build: { output: dist }          # opcional: autodetecta dist, build, out
+    config_maps:
+      .env: |
+        VITE_API_URL=https://api.example.com
+
+Formato completo: swarm cheatsheet`)
     .action(async (
       fichero: string,
       opts: { host?: string; dryRun?: boolean; createOnly?: boolean; updateOnly?: boolean }

@@ -46,24 +46,47 @@ version: "1"
 app:
   name: mi-app                    # clave: push crea o actualiza por nombre
   repository: https://github.com/org/mi-app.git
-  hostname: mi-app.example.com
-  directory: /var/www/mi-app
+  hostname: mi-app.example.com    # el directorio lo calcula el servidor a partir del hostname
+  directory: /var/www/mi-app      # informativo (lo devuelve pull)
   workspace: personal/apps        # opcional, se crea si no existe
   git_credential: github-personal # nombre de "swarm credentials list"
   database_id: 3                  # opcional
-  log:    { type: monolog-json, path: var/log/app.log }
+  log:    { type: mono-json, path: var/log/app.log }
   traces: { type: otel-json, path: var/traces }
   cron:   { path: cron.php, period: "*/5 * * * *" }
-  build:  { output: dist }        # solo proyectos npm; si se omite, autodetecta dist/build/out
-  config_maps:
-    .env:
-      APP_ENV: prod
+  build:  { output: dist }        # solo proyectos npm; si se omite, autodetecta
+  config_maps:                    # fichero → contenido, se escribe antes y después del build
+    .env: |
+      APP_ENV=%APP_ENV%
+      APP_URL=%APP_URL%
+      DB_HOST=%DB_HOST%
+Plantillas: %APP_NAME% %APP_URL% %APP_ENV% %DB_HOST% %DB_PORT% %DB_NAME% %DB_USER% %DB_PASS% %DB_TYPE%
 
-## Cómo se construye al desplegar (según la raíz del repo)
-composer.json  → composer install
-angular.json   → npm install + ng build, se publica en public/
-package.json   → npm ci (o install) + npm run build, se publica build.output (o dist/build/out) en public/
+## Cómo se construye al desplegar (según la raíz del repo, en este orden)
+composer.json  → composer install --no-dev
+angular.json   → npm install + ng build --configuration=production → public/
+package.json   → npm ci (o npm install) + npm run build → public/
+otro           → solo se clona el repo
 Solo sitios estáticos: no se arranca ningún proceso Node.
+
+## Proyectos npm / TypeScript (Vite, React, Vue, Svelte, Astro estático...)
+- Requiere el script "build" en package.json; se instalan también devDependencies.
+- Carpeta publicada: build.output o, si no se indica, la primera con index.html entre
+  dist, build, out, dist/browser, dist/*/ y dist/*/browser.
+- public/ se vacía en cada despliegue (lo versionado en git se conserva).
+- Variables de build (VITE_*, etc.): ponlas en config_maps → .env (ya existe al compilar).
+- Si el build falla, el despliegue queda como fallido: swarm apps logs <app>.
+Ejemplo mínimo:
+  version: "1"
+  app:
+    name: mi-spa
+    repository: https://github.com/org/mi-spa.git
+    hostname: mi-spa.example.com
+    git_credential: github-personal
+    build: { output: dist }
+    config_maps:
+      .env: |
+        VITE_API_URL=https://api.example.com
 
 ## MCP
 swarm mcp                 # servidor MCP por stdio

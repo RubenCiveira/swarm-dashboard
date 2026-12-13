@@ -92,6 +92,7 @@ Con la configuración `PUBLIC_PATH=/var/www/html`, las aplicaciones se desplegar
    - **Repositorio Git**: URL del repositorio (HTTPS)
    - **Hostname**: Dominio donde se servirá la aplicación (el directorio se calculará automáticamente)
    - **Base de datos**: Nombre de la BD si es necesaria (opcional)
+   - **Carpeta de build**: solo para proyectos npm; carpeta que genera `npm run build` (opcional, se autodetecta)
    - **Archivo .env**: Configuración de entorno
 
 El sistema calculará automáticamente el directorio de instalación como `PUBLIC_PATH/hostname`.
@@ -101,10 +102,26 @@ El sistema calculará automáticamente el directorio de instalación como `PUBLI
 1. Haz clic en el botón "Desplegar" de la aplicación
 2. El sistema automáticamente:
    - Clona o actualiza el repositorio
-   - Instala dependencias (composer install)
-   - Crea el archivo .env
+   - Escribe los ficheros de configuración (.env y demás config maps)
+   - Construye el proyecto según lo que encuentre en la raíz del repo
+     (ver [Tipos de proyecto](#tipos-de-proyecto))
    - Configura permisos
    - Actualiza el estado
+
+### Tipos de proyecto
+
+Se usa el primero que coincida, comprobando la raíz del repositorio:
+
+| Fichero en la raíz | Build | Qué se sirve |
+|---|---|---|
+| `composer.json` | `composer install --no-dev --optimize-autoloader` | el repo (PHP) |
+| `angular.json` | `npm install` + `ng build --configuration=production` | `outputPath` del primer proyecto, copiado a `public/` |
+| `package.json` | `npm ci` (o `npm install` sin lock) + `npm run build` | la carpeta de build, copiada a `public/` |
+| ninguno | — | el repo tal cual |
+
+Los proyectos Node solo pueden ser **sitios estáticos** (SPA o generadores estáticos):
+Apache sirve `public/` y no se arranca ningún proceso Node. Node 22 se descarga
+automáticamente en `bin/` la primera vez.
 
 ### Ver logs de despliegue
 
@@ -136,10 +153,87 @@ apache-cicd-manager/
 cd cli && npm install && npm run link     # instala el comando swarm
 swarm login -h https://mi-servidor/swarm-dashboard/public
 swarm credentials add github-personal --from-gh   # registra el token de GitHub (o --token-stdin)
-swarm apps push mi-app.swarm.yaml                 # descriptor con  git_credential: github-personal
+swarm apps push mi-app.swarm.yaml                 # crea o actualiza la app a partir del descriptor
 swarm apps deploy mi-app
+swarm apps logs mi-app
 swarm cheatsheet                                  # chuleta completa
 ```
+
+### Descriptor de aplicación
+
+`swarm apps pull <app>` descarga el descriptor de una app existente; `swarm apps push <fichero>`
+la crea o actualiza (por `name`). Usa `--dry-run` para ver la petición sin aplicarla.
+
+```yaml
+version: "1"
+app:
+  name: mi-app                     # clave para crear o actualizar
+  repository: https://github.com/org/mi-app.git
+  hostname: mi-app.example.com     # el directorio se calcula a partir del hostname
+  workspace: personal/apps         # opcional; los niveles que falten se crean
+  git_credential: github-personal  # nombre de una credencial (swarm credentials list)
+  database_id: 3                   # opcional
+  build:
+    output: dist                   # solo proyectos npm; opcional (ver abajo)
+  config_maps:                     # nombre de fichero → contenido
+    .env: |
+      APP_URL=%APP_URL%
+      DB_HOST=%DB_HOST%
+```
+
+En `config_maps` se sustituyen `%APP_NAME%`, `%APP_URL%`, `%APP_ENV%` y, si hay base de datos,
+`%DB_HOST%`, `%DB_PORT%`, `%DB_NAME%`, `%DB_USER%`, `%DB_PASS%` y `%DB_TYPE%`.
+
+### Proyectos npm / TypeScript
+
+Cualquier proyecto con `package.json` y un script `build` que genere un sitio estático
+(Vite, React, Vue, Svelte, Astro estático, etc.) se despliega así:
+
+1. Se escriben los `config_maps`, de modo que el `.env` ya existe al compilar.
+2. Se borra de `public/` lo que no está versionado en git (restos del build anterior).
+3. `npm ci` si hay `package-lock.json`, o `npm install` si no (se instalan también las `devDependencies`).
+4. `npm run build`.
+5. La carpeta de salida se copia a `public/`, y se borran `node_modules` y la carpeta del build.
+
+**Carpeta de salida:** la de `build.output` (o el campo *Carpeta de build* del formulario web).
+Si no se indica, se usa la primera que tenga `index.html` de entre `dist`, `build`, `out`,
+`dist/browser`, `dist/*/` y `dist/*/browser`.
+
+**Variables de entorno del build:** las que el bundler lee del `.env` (por ejemplo `VITE_*`)
+se definen en `config_maps`:
+
+```yaml
+version: "1"
+app:
+  name: mi-spa
+  repository: https://github.com/org/mi-spa.git
+  hostname: mi-spa.example.com
+  git_credential: github-personal
+  build:
+    output: dist
+  config_maps:
+    .env: |
+      VITE_API_URL=https://api.example.com
+```
+
+```bash
+swarm apps push mi-spa.swarm.yaml --dry-run   # revisar
+swarm apps push mi-spa.swarm.yaml
+swarm apps deploy mi-spa
+swarm apps logs mi-spa                         # salida de npm si algo falla
+```
+
+Errores habituales (el despliegue queda marcado como fallido):
+
+| Mensaje | Causa |
+|---|---|
+| `package.json no define el script "build"` | falta `scripts.build` |
+| `El comando terminó con código N: ... run build` | el build falla; mira el log |
+| `La carpeta de salida configurada "x" no existe` | `build.output` no coincide con lo que genera el build |
+| `No se encontró la carpeta de salida del build` | el build no genera `dist`, `build` ni `out`: indica `build.output` |
+
+`public/` se regenera en cada despliegue: no guardes ahí ficheros subidos a mano.
+Los repos con `angular.json` siguen usando `ng build`, y los que tienen `composer.json` siguen usando Composer.
 
 ### Servidor MCP
 
