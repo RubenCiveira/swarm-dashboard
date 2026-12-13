@@ -40,7 +40,7 @@ swarm apps push <fichero> [--dry-run] [--create-only|--update-only]
 swarm apps deploy <app>
 swarm apps logs <app> [-n N]
 swarm apps clean <app> [-y]  |  swarm apps delete <app> [-y]
-swarm webhook [app]          # configurar despliegue automático al hacer push
+swarm webhook <app> [--create]   # webhook de GitHub para desplegar al hacer push
 
 ## Descriptor (<app>.swarm.yaml)
 version: "1"
@@ -75,7 +75,8 @@ Solo sitios estáticos: no se arranca ningún proceso Node.
 ## Despliegue automático (webhook de GitHub)
 1. En el .env del servidor: GITHUB_WEBHOOK_SECRET=<secreto largo>
 2. En el descriptor: branch: main   auto_deploy: true    → swarm apps push
-3. swarm webhook <app>    # muestra la URL y el comando gh para crear el webhook
+3. swarm webhook <app> --create   # crea/actualiza el webhook con gh y verifica el ping
+   (sin --create solo muestra la URL y el comando gh)
 Cada push a la rama despliega en segundo plano; resultado en swarm apps logs <app>.
 Solo despliega apps con auto_deploy: true cuyo repo y rama coincidan con el push.
 

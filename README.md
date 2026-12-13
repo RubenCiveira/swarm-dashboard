@@ -143,7 +143,15 @@ por defecto del repositorio.
    - **Secret**: el valor de `GITHUB_WEBHOOK_SECRET`
    - **Events**: *Just the push event*
 
-   `swarm webhook <app>` muestra la URL exacta y un comando `gh api` para crearlo.
+   O, con la CLI de GitHub (`gh`) autenticada como administrador del repo:
+
+   ```bash
+   swarm webhook mi-app --create        # pide el secreto, o usa $GITHUB_WEBHOOK_SECRET / --secret-stdin
+   ```
+
+   Crea el webhook (o lo actualiza si ya hay uno con la misma URL, sin duplicarlo) y espera el
+   `ping` de GitHub para confirmar que el servidor acepta la firma. Sin `--create`,
+   `swarm webhook <app>` solo muestra la URL y el comando `gh api` equivalente.
 
 Funcionamiento:
 
@@ -191,7 +199,7 @@ swarm credentials add github-personal --from-gh   # registra el token de GitHub 
 swarm apps push mi-app.swarm.yaml                 # crea o actualiza la app a partir del descriptor
 swarm apps deploy mi-app
 swarm apps logs mi-app
-swarm webhook mi-app                              # cómo activar el despliegue automático al hacer push
+swarm webhook mi-app --create                     # crea el webhook de GitHub (despliegue al hacer push)
 swarm cheatsheet                                  # chuleta completa
 ```
 
