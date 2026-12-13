@@ -8,6 +8,8 @@ import { registerAppsDeploy } from './commands/apps-deploy.js';
 import { registerAppsLogs }   from './commands/apps-logs.js';
 import { registerAppsDelete } from './commands/apps-delete.js';
 import { registerAppsClean }  from './commands/apps-clean.js';
+import { registerCredentials } from './commands/credentials.js';
+import { registerMcp, USAGE } from './commands/mcp.js';
 
 const program = new Command();
 
@@ -29,5 +31,14 @@ registerAppsDeploy(appsCmd);
 registerAppsLogs(appsCmd);
 registerAppsDelete(appsCmd);
 registerAppsClean(appsCmd);
+
+registerCredentials(program);
+registerMcp(program);
+
+program
+  .command('cheatsheet')
+  .alias('usage')
+  .description('Chuleta de comandos y formato del descriptor')
+  .action(() => console.log(USAGE));
 
 program.parse();

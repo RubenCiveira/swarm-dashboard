@@ -55,8 +55,8 @@ class AppManager {
             $directory = ConfigManager::getDirectoryForHostname($data['hostname']);
         
             $stmt = $this->db->prepare("
-                INSERT INTO apps (name, repository, hostname, directory, database_id, config_maps, git_credential_id, custom_git_token, log_type, log_path, trace_type, trace_path, cron_path, cron_period, workspace_id) 
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO apps (name, repository, hostname, directory, database_id, config_maps, git_credential_id, custom_git_token, log_type, log_path, trace_type, trace_path, cron_path, cron_period, workspace_id, build_output) 
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ");
             
             // Encriptar token personalizado si existe
@@ -81,6 +81,7 @@ class AppManager {
                 $data['cron_path'] ?? null,
                 $data['cron_period'] ?? null,
                 $workspaceId,
+                self::normalizeBuildOutput($data['build_output'] ?? null),
             ]);
             
             $appId = $this->db->lastInsertId();
@@ -115,7 +116,7 @@ class AppManager {
             $stmt = $this->db->prepare("
                 UPDATE apps 
                 SET name = ?, repository = ?, hostname = ?, directory = ?, 
-                    database_id = ?, config_maps = ?, git_credential_id = ?, custom_git_token = ?, log_type = ?, log_path = ?, trace_type = ?, trace_path = ?, cron_path = ?, cron_period = ?, workspace_id = ?, updated_at = CURRENT_TIMESTAMP
+                    database_id = ?, config_maps = ?, git_credential_id = ?, custom_git_token = ?, log_type = ?, log_path = ?, trace_type = ?, trace_path = ?, cron_path = ?, cron_period = ?, workspace_id = ?, build_output = ?, updated_at = CURRENT_TIMESTAMP
                 WHERE id = ?
             ");
             $customToken = null;
@@ -139,6 +140,7 @@ class AppManager {
                 $data['cron_path'] ?? null,
                 $data['cron_period'] ?? null,
                 $workspaceId,
+                self::normalizeBuildOutput($data['build_output'] ?? null),
                 $id
             ]);
             
@@ -149,6 +151,17 @@ class AppManager {
         }
     }
     
+    /**
+     * Carpeta de build relativa al repo, sin barras sobrantes ni "..": vacía → NULL (autodetectar).
+     */
+    private static function normalizeBuildOutput($value): ?string {
+        $value = trim((string)($value ?? ''), " /");
+        if ($value === '' || in_array('..', explode('/', $value), true)) {
+            return null;
+        }
+        return $value;
+    }
+
     public function deleteApp($id) {
         try {
             // Eliminar logs primero
@@ -319,6 +332,9 @@ class AppManager {
             } else if( file_exists($app['directory'] . '/angular.json')) {
                 require_once '../src/deployer/DeployAngular.php';
                 $logContent .= deployWithAngular($app);
+            } else if (file_exists($app['directory'] . '/package.json')) {
+                require_once '../src/deployer/DeployNpm.php';
+                $logContent .= deployWithNpm($app);
             }
             $this->deployConfigMaps($app, $database);
             

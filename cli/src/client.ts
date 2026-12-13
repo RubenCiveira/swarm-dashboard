@@ -2,7 +2,10 @@ import axios, { type AxiosInstance, type AxiosError } from 'axios';
 import chalk from 'chalk';
 import { resolveProfile, type Profile } from './config.js';
 
-export function makeClient(profile: Profile): AxiosInstance {
+/**
+ * @param exitOn401 when false (e.g. MCP server mode) a 401 throws instead of killing the process.
+ */
+export function makeClient(profile: Profile, exitOn401 = true): AxiosInstance {
   const base = profile.server.replace(/\/$/, '');
 
   const client = axios.create({
@@ -20,6 +23,9 @@ export function makeClient(profile: Profile): AxiosInstance {
     (r) => r,
     (err: AxiosError) => {
       if (err.response?.status === 401) {
+        if (!exitOn401) {
+          return Promise.reject(new Error('No autenticado o token expirado. Ejecuta: swarm login -h <url>'));
+        }
         console.error(chalk.red('✗ No autenticado o token expirado. Ejecuta: swarm login -h <url>'));
         process.exit(1);
       }
@@ -31,9 +37,9 @@ export function makeClient(profile: Profile): AxiosInstance {
 }
 
 /** Builds a client from the active profile, applying an optional server override. */
-export function clientFromProfile(serverOverride?: string): AxiosInstance {
+export function clientFromProfile(serverOverride?: string, exitOn401 = true): AxiosInstance {
   const profile = resolveProfile(serverOverride);
-  return makeClient(profile);
+  return makeClient(profile, exitOn401);
 }
 
 /** Unauthenticated client — only for login-request flow. */

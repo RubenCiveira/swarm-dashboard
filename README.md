@@ -130,6 +130,29 @@ apache-cicd-manager/
 └── README.md
 \`\`\`
 
+## CLI (`swarm`)
+
+```bash
+cd cli && npm install && npm run link     # instala el comando swarm
+swarm login -h https://mi-servidor/swarm-dashboard/public
+swarm credentials add github-personal --from-gh   # registra el token de GitHub (o --token-stdin)
+swarm apps push mi-app.swarm.yaml                 # descriptor con  git_credential: github-personal
+swarm apps deploy mi-app
+swarm cheatsheet                                  # chuleta completa
+```
+
+### Servidor MCP
+
+`swarm mcp` expone el CLI como servidor MCP (stdio) para Claude y otros asistentes:
+herramientas `apps_list`, `app_get`, `app_push`, `app_deploy`, `app_logs`, `credentials_list`,
+`credential_add`, `credential_test` y `swarm_usage`, más el prompt `register_app`.
+El token nunca pasa por el asistente: `credential_add` lo lee de `gh auth token` o de una variable de entorno.
+
+```bash
+swarm mcp install     # lo registra en Claude Code (claude mcp add)
+swarm mcp config      # configuración para Claude Desktop, Cursor y VS Code
+```
+
 ## API Endpoints
 
 - `GET /api/apps` - Listar aplicaciones

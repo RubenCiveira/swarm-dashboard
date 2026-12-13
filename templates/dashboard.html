@@ -1455,6 +1455,20 @@
               </div>
 
               <div class="form-group">
+                <label for="app-build-output" class="form-label">Carpeta de build (proyectos npm)</label>
+                <input
+                  type="text"
+                  id="app-build-output"
+                  class="form-input"
+                  placeholder="Autodetectar (dist, build, out)"
+                />
+                <small>
+                  Solo para repos con <strong>package.json</strong> sin angular.json ni composer.json: se ejecuta
+                  <code>npm run build</code> y esta carpeta se publica en public/.
+                </small>
+              </div>
+
+              <div class="form-group">
                 <label class="form-label" for="app-git-credential"
                   >Credencial Git (opcional)</label
                 >
@@ -2725,6 +2739,7 @@
           document.getElementById("app-log-path").value = app.log_path;
           document.getElementById("app-trace-type").value = app.trace_type;
           document.getElementById("app-trace-path").value = app.trace_path;
+          document.getElementById("app-build-output").value = app.build_output || "";
           document.getElementById("configMapInput").value = app.config_maps;
           document.getElementById("app-workspace").value = app.workspace_id || "";
 
@@ -3140,6 +3155,7 @@
             log_path: document.getElementById("app-log-path").value,
             trace_type: document.getElementById("app-trace-type").value,
             trace_path: document.getElementById("app-trace-path").value,
+            build_output: document.getElementById("app-build-output").value || null,
             database_id: document.getElementById("app-database").value || null,
             config_maps:
               document.getElementById("configMapInput").value || null,

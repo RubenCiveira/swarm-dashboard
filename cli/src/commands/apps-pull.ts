@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import type { Command } from 'commander';
 import chalk from 'chalk';
 import { clientFromProfile } from '../client.js';
-import { apiAppToDescriptor, toYaml, type ApiApp } from '../descriptor.js';
+import { toYaml } from '../descriptor.js';
+import { getAppDescriptor } from '../api.js';
 
 export function registerAppsPull(appsCommand: Command): void {
   appsCommand
@@ -14,24 +15,13 @@ export function registerAppsPull(appsCommand: Command): void {
     .action(async (nameOrId: string, opts: { host?: string; output?: string; format: string }) => {
       const client = clientFromProfile(opts.host);
 
-      // Resolve name → id if not numeric
-      let appId: number;
-      if (/^\d+$/.test(nameOrId)) {
-        appId = parseInt(nameOrId, 10);
-      } else {
-        const allRes = await client.get<ApiApp[]>('/api/apps');
-        const found  = allRes.data.find((a) => a.name === nameOrId);
-        if (!found) {
-          console.error(chalk.red(`✗ No se encontró ninguna app con el nombre "${nameOrId}"`));
-          process.exit(1);
-        }
-        appId = found.id;
+      let descriptor;
+      try {
+        descriptor = await getAppDescriptor(client, nameOrId);
+      } catch (err: unknown) {
+        console.error(chalk.red(`✗ ${err instanceof Error ? err.message : String(err)}`));
+        process.exit(1);
       }
-
-      const res = await client.get<ApiApp>(`/api/apps/${appId}`);
-      const app = res.data;
-
-      const descriptor = apiAppToDescriptor(app);
 
       let content: string;
       if (opts.format === 'json') {
@@ -40,7 +30,7 @@ export function registerAppsPull(appsCommand: Command): void {
         content = toYaml(descriptor);
       }
 
-      const outputPath = opts.output ?? `${app.name}.swarm.yaml`;
+      const outputPath = opts.output ?? `${descriptor.app.name}.swarm.yaml`;
 
       if (outputPath === '-') {
         process.stdout.write(content);

@@ -18,6 +18,7 @@ export interface ApiApp {
   trace_path: string | null;
   cron_path: string | null;
   cron_period: string | null;
+  build_output: string | null;
   status: string;
   last_deployment: string | null;
 }
@@ -31,11 +32,13 @@ export interface AppDescriptor {
     hostname: string;
     directory: string;
     workspace?: string;          // workspace path, e.g. "personal" or "personal/apps"
+    git_credential?: string;     // credential name (swarm credentials list); takes precedence over git_credential_id
     git_credential_id?: number | null;
     database_id?: number | null;
     log?: { type: string; path: string };
     traces?: { type: string; path: string };
     cron?: { path: string; period: string };
+    build?: { output?: string };  // npm projects: folder produced by "npm run build" (default: autodetect)
     config_maps?: Record<string, Record<string, string>>;
   };
 }
@@ -74,6 +77,9 @@ export function apiAppToDescriptor(app: ApiApp): AppDescriptor {
   if (app.cron_path && app.cron_period) {
     descriptor.app.cron = { path: app.cron_path, period: app.cron_period };
   }
+  if (app.build_output) {
+    descriptor.app.build = { output: app.build_output };
+  }
   if (app.config_maps) {
     try {
       descriptor.app.config_maps = JSON.parse(app.config_maps) as Record<string, Record<string, string>>;
@@ -104,6 +110,7 @@ export function descriptorToApiPayload(
     trace_path:        app.traces?.path ?? '',
     cron_path:         app.cron?.path   ?? null,
     cron_period:       app.cron?.period ?? null,
+    build_output:      app.build?.output ?? null,
     config_maps:       app.config_maps ? JSON.stringify(app.config_maps) : '',
   };
 }

@@ -23,6 +23,7 @@ class Database
             '2.1.2' => $this->v2_1_2(),
             '2.2.0' => $this->v2_2_0(),
             '2.3.0' => $this->v2_3_0(),
+            '2.4.0' => $this->v2_4_0(),
         ]);
         $this->applyMigrations();
     }
@@ -284,6 +285,12 @@ class Database
             CREATE INDEX IF NOT EXISTS idx_workspaces_parent ON workspaces(parent_id);
             CREATE INDEX IF NOT EXISTS idx_apps_workspace ON apps(workspace_id);
             SQL;
+    }
+
+    private function v2_4_0(): string
+    {
+        // Carpeta de salida de "npm run build" (relativa al repo); NULL = autodetectar
+        return "ALTER TABLE apps ADD COLUMN build_output TEXT DEFAULT NULL;";
     }
 
 }
