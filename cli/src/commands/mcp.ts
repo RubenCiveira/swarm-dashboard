@@ -64,7 +64,20 @@ app:
       APP_ENV=%APP_ENV%
       APP_URL=%APP_URL%
       DB_HOST=%DB_HOST%
+  proxy:                          # opcional: rutas del dominio que Apache reenvía a un backend
+    - path: /api                  # mi-app.example.com/api/x → https://api.example.com/x
+      target: https://api.example.com   # fijo; http(s)://host[:puerto][/ruta]
+      strip_prefix: true          # por defecto true; false → https://api.example.com/api/x
+      websocket: false            # por defecto false; true → también upgrades websocket
 Plantillas: %APP_NAME% %APP_URL% %APP_ENV% %DB_HOST% %DB_PORT% %DB_NAME% %DB_USER% %DB_PASS% %DB_TYPE%
+
+## Proxy (SPA y API en el mismo origen)
+- Se escribe al principio de public/.htaccess (bloque swarm-proxy), antes del fallback de la SPA.
+  Si la app no trae .htaccess y hay index.html, se añade también el fallback.
+- El backend puede dejar CORS cerrado: el navegador solo ve el dominio de la app.
+- Servidor: mod_rewrite, mod_headers, mod_proxy, mod_proxy_http (+ mod_proxy_wstunnel);
+  en el virtual host, SSLProxyEngine On (destinos https) y AllowOverride FileInfo.
+- No proxifiques el proveedor OIDC: su issuer debe seguir siendo su propio dominio.
 
 ## Cómo se construye al desplegar (según la raíz del repo, en este orden)
 composer.json  → composer install --no-dev

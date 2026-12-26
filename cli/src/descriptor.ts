@@ -21,6 +21,7 @@ export interface ApiApp {
   build_output: string | null;
   branch: string | null;
   auto_deploy: number | null;
+  proxy_rules: string | null;
   status: string;
   last_deployment: string | null;
 }
@@ -44,7 +45,16 @@ export interface AppDescriptor {
     cron?: { path: string; period: string };
     build?: { output?: string };  // npm projects: folder produced by "npm run build" (default: autodetect)
     config_maps?: Record<string, string>;  // file name → file content (supports %PLACEHOLDERS%)
+    proxy?: ProxyRule[];          // paths of the app's domain that Apache forwards to a backend (public/.htaccess)
   };
+}
+
+// A path of the app's own domain forwarded to a backend, so the SPA calls its API on the same origin
+export interface ProxyRule {
+  path: string;            // public prefix, e.g. /api
+  target: string;          // fixed backend origin, optionally with a path: https://api.example.com[/v1]
+  strip_prefix?: boolean;  // default true: /api/x → <target>/x; false: /api/x → <target>/api/x
+  websocket?: boolean;     // default false: also forward websocket upgrades (needs mod_proxy_wstunnel)
 }
 
 // Shape of a workspace returned by GET /api/workspaces
@@ -93,6 +103,19 @@ export function apiAppToDescriptor(app: ApiApp): AppDescriptor {
       // leave undefined if unparseable
     }
   }
+  if (app.proxy_rules) {
+    try {
+      const rules = JSON.parse(app.proxy_rules) as ProxyRule[];
+      descriptor.app.proxy = rules.map((r) => {
+        const rule: ProxyRule = { path: r.path, target: r.target };
+        if (r.strip_prefix === false) rule.strip_prefix = false;
+        if (r.websocket === true) rule.websocket = true;
+        return rule;
+      });
+    } catch {
+      // leave undefined if unparseable
+    }
+  }
 
   return descriptor;
 }
@@ -120,6 +143,7 @@ export function descriptorToApiPayload(
     branch:            app.branch ?? null,
     auto_deploy:       app.auto_deploy === true,
     config_maps:       app.config_maps ? JSON.stringify(app.config_maps) : '',
+    proxy_rules:       app.proxy && app.proxy.length > 0 ? JSON.stringify(app.proxy) : '',
   };
 }
 

@@ -126,19 +126,8 @@ $app->get('/api/apps', function (Request $request, Response $response) use ($app
 $app->post('/api/apps', function (Request $request, Response $response) use ($appManager) {
     $data = $request->getParsedBody();
     
-    $result = $appManager->createApp([
-        'name' => $data['name'],
-        'repository' => $data['repository'],
-        'hostname' => $data['hostname'],
-        'git_credential_id' => $data['git_credential_id'] ?? null,
-        'custom_git_token' => $data['custom_git_token'] ?? null,
-        'database_id' => $data['database_id'] ?? null,
-        'config_maps' => $data['config_maps'] ?? '',
-        'log_type' => $data['log_type'] ?? '',
-        'log_path' => $data['log_path'] ?? '',
-        'trace_type' => $data['trace_type'] ?? '',
-        'trace_path' => $data['trace_path'] ?? '',
-    ]);
+    // Los mismos campos que acepta PUT (antes se perdían build_output, branch, workspace_id...)
+    $result = $appManager->createApp(is_array($data) ? $data : []);
     
     if ($result['success']) {
         $response->getBody()->write(json_encode($result));

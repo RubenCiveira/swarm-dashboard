@@ -2,6 +2,7 @@
 require_once 'ConfigManager.php';
 require_once 'GitCredentialManager.php';
 require_once 'DatabaseManager.php';
+require_once 'ProxyRules.php';
 
 class AppManager {
     private $db;
@@ -54,13 +55,18 @@ class AppManager {
             if (!self::isValidBranch($data['branch'] ?? null)) {
                 return ['success' => false, 'message' => 'Nombre de rama no válido'];
             }
+            try {
+                $proxyRules = ProxyRules::toJson(ProxyRules::normalize($data['proxy_rules'] ?? null, $data['hostname'] ?? null));
+            } catch (InvalidArgumentException $e) {
+                return ['success' => false, 'message' => $e->getMessage()];
+            }
 
             // Calcular directorio automáticamente basado en hostname
             $directory = ConfigManager::getDirectoryForHostname($data['hostname']);
         
             $stmt = $this->db->prepare("
-                INSERT INTO apps (name, repository, hostname, directory, database_id, config_maps, git_credential_id, custom_git_token, log_type, log_path, trace_type, trace_path, cron_path, cron_period, workspace_id, build_output, branch, auto_deploy) 
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO apps (name, repository, hostname, directory, database_id, config_maps, git_credential_id, custom_git_token, log_type, log_path, trace_type, trace_path, cron_path, cron_period, workspace_id, build_output, branch, auto_deploy, proxy_rules) 
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ");
             
             // Encriptar token personalizado si existe
@@ -88,6 +94,7 @@ class AppManager {
                 self::normalizeBuildOutput($data['build_output'] ?? null),
                 self::normalizeBranch($data['branch'] ?? null),
                 self::toFlag($data['auto_deploy'] ?? false),
+                $proxyRules,
             ]);
             
             $appId = $this->db->lastInsertId();
@@ -119,13 +126,18 @@ class AppManager {
             if (!self::isValidBranch($data['branch'] ?? null)) {
                 return ['success' => false, 'message' => 'Nombre de rama no válido'];
             }
+            try {
+                $proxyRules = ProxyRules::toJson(ProxyRules::normalize($data['proxy_rules'] ?? null, $data['hostname'] ?? null));
+            } catch (InvalidArgumentException $e) {
+                return ['success' => false, 'message' => $e->getMessage()];
+            }
             // Calcular directorio automáticamente basado en hostname
             $directory = ConfigManager::getDirectoryForHostname($data['hostname']);
             
             $stmt = $this->db->prepare("
                 UPDATE apps 
                 SET name = ?, repository = ?, hostname = ?, directory = ?, 
-                    database_id = ?, config_maps = ?, git_credential_id = ?, custom_git_token = ?, log_type = ?, log_path = ?, trace_type = ?, trace_path = ?, cron_path = ?, cron_period = ?, workspace_id = ?, build_output = ?, branch = ?, auto_deploy = ?, updated_at = CURRENT_TIMESTAMP
+                    database_id = ?, config_maps = ?, git_credential_id = ?, custom_git_token = ?, log_type = ?, log_path = ?, trace_type = ?, trace_path = ?, cron_path = ?, cron_period = ?, workspace_id = ?, build_output = ?, branch = ?, auto_deploy = ?, proxy_rules = ?, updated_at = CURRENT_TIMESTAMP
                 WHERE id = ?
             ");
             $customToken = null;
@@ -152,6 +164,7 @@ class AppManager {
                 self::normalizeBuildOutput($data['build_output'] ?? null),
                 self::normalizeBranch($data['branch'] ?? null),
                 self::toFlag($data['auto_deploy'] ?? false),
+                $proxyRules,
                 $id
             ]);
             
@@ -434,6 +447,7 @@ class AppManager {
                 $logContent .= deployWithNpm($app);
             }
             $this->deployConfigMaps($app, $database);
+            $logContent .= $this->deployProxyRules($app);
             
             // Establecer permisos
             
@@ -505,6 +519,51 @@ class AppManager {
         return $logContent;
     }
     
+    /**
+     * Escribe las reglas de proxy en public/.htaccess (bloque "swarm-proxy", al principio). Va tras
+     * los config_maps, así que también se combina con un .htaccess que llegue por config_maps.
+     */
+    private function deployProxyRules(array $app): string {
+        $publicDir = rtrim($app['directory'], '/') . '/public';
+        $htaccess = $publicDir . '/.htaccess';
+        $rules = ProxyRules::normalize($app['proxy_rules'] ?? null, $app['hostname']);
+        $existing = file_exists($htaccess) ? file_get_contents($htaccess) : null;
+        if ($rules === [] && ($existing === null || !str_contains($existing, ProxyRules::BEGIN))) {
+            return '';
+        }
+        if (!is_dir($publicDir)) {
+            mkdir($publicDir, 0755, true);
+        }
+        $content = ProxyRules::applyToHtaccess($existing, $rules, file_exists($publicDir . '/index.html'));
+        if ($content === null) {
+            unlink($htaccess);
+        } elseif (file_put_contents($htaccess, $content) === false) {
+            throw new Exception("No se pudo escribir {$htaccess}");
+        }
+        if ($rules === []) {
+            return "Reglas de proxy retiradas de public/.htaccess\n";
+        }
+        $log = "Reglas de proxy en public/.htaccess:\n";
+        foreach ($rules as $rule) {
+            $log .= "  {$rule['path']} → {$rule['target']}" . ($rule['strip_prefix'] ? '' : ' (sin quitar el prefijo)')
+                . ($rule['websocket'] ? ' + websocket' : '') . "\n";
+        }
+        $needed = ['mod_rewrite', 'mod_headers', 'mod_proxy', 'mod_proxy_http'];
+        if (array_filter($rules, fn($r) => $r['websocket'])) {
+            $needed[] = 'mod_proxy_wstunnel';
+        }
+        if (function_exists('apache_get_modules')) {
+            $missing = array_diff($needed, apache_get_modules());
+            if ($missing) {
+                $log .= "⚠️  Faltan módulos de Apache: " . implode(', ', $missing) . "\n";
+            }
+        } else {
+            $log .= "Requiere en Apache: " . implode(', ', $needed)
+                . "; en el virtual host, SSLProxyEngine On (destinos https) y AllowOverride FileInfo\n";
+        }
+        return $log;
+    }
+
     private function saveDeploymentLog($appId, $logContent) {
         $stmt = $this->db->prepare("INSERT INTO deployment_logs (app_id, log_content) VALUES (?, ?)");
         $stmt->execute([$appId, $logContent]);

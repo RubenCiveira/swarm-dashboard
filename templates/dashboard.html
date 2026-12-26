@@ -1509,6 +1509,24 @@
               </div>
 
               <div class="form-group">
+                <label for="app-proxy-rules" class="form-label">Proxy (rutas del dominio hacia un backend)</label>
+                <textarea
+                  id="app-proxy-rules"
+                  class="form-input"
+                  rows="4"
+                  spellcheck="false"
+                  placeholder='[{"path": "/api", "target": "https://api.example.com"}]'
+                ></textarea>
+                <small>
+                  Lista JSON. Cada regla escribe en <strong>public/.htaccess</strong> un proxy de
+                  <code>path</code> a <code>target</code> (opcionales: <code>strip_prefix</code>, por defecto true;
+                  <code>websocket</code>, por defecto false). Así la SPA llama a su API en el mismo origen y el
+                  backend puede dejar CORS cerrado. Requiere mod_proxy_http y, para destinos https,
+                  <code>SSLProxyEngine On</code> en el virtual host.
+                </small>
+              </div>
+
+              <div class="form-group">
                 <label class="form-label" for="app-git-credential"
                   >Credencial Git (opcional)</label
                 >
@@ -2812,6 +2830,9 @@
           document.getElementById("app-trace-type").value = app.trace_type;
           document.getElementById("app-trace-path").value = app.trace_path;
           document.getElementById("app-build-output").value = app.build_output || "";
+          document.getElementById("app-proxy-rules").value = app.proxy_rules
+            ? JSON.stringify(JSON.parse(app.proxy_rules), null, 2)
+            : "";
           document.getElementById("app-branch").value = app.branch || "";
           document.getElementById("app-auto-deploy").checked = Number(app.auto_deploy) === 1;
           loadDeployToken(id);
@@ -3231,6 +3252,7 @@
             trace_type: document.getElementById("app-trace-type").value,
             trace_path: document.getElementById("app-trace-path").value,
             build_output: document.getElementById("app-build-output").value || null,
+            proxy_rules: document.getElementById("app-proxy-rules").value.trim() || null,
             branch: document.getElementById("app-branch").value.trim() || null,
             auto_deploy: document.getElementById("app-auto-deploy").checked,
             database_id: document.getElementById("app-database").value || null,

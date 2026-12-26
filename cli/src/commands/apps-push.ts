@@ -28,7 +28,10 @@ Proyecto npm/TypeScript (Vite, React, Vue...), ejemplo de descriptor:
     build: { output: dist }          # opcional: autodetecta dist, build, out
     config_maps:
       .env: |
-        VITE_API_URL=https://api.example.com
+        VITE_API_URL=/api
+    proxy:                           # opcional: la API en el mismo origen (public/.htaccess)
+      - path: /api
+        target: https://api.example.com
 
 Formato completo: swarm cheatsheet`)
     .action(async (

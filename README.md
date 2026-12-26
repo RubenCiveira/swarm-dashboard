@@ -267,6 +267,9 @@ app:
     .env: |
       APP_URL=%APP_URL%
       DB_HOST=%DB_HOST%
+  proxy:                           # opcional; ver "Proxy hacia backends"
+    - path: /api
+      target: https://api.example.com
 ```
 
 En `config_maps` se sustituyen `%APP_NAME%`, `%APP_URL%`, `%APP_ENV%` y, si hay base de datos,
@@ -322,6 +325,73 @@ Errores habituales (el despliegue queda marcado como fallido):
 
 `public/` se regenera en cada despliegue: no guardes ahí ficheros subidos a mano.
 Los repos con `angular.json` siguen usando `ng build`, y los que tienen `composer.json` siguen usando Composer.
+
+### Proxy hacia backends (SPA y API en el mismo origen)
+
+Con `proxy` en el descriptor, Apache reenvía rutas del dominio de la app a un backend. La SPA
+llama a `/api/...` en su propio origen y el navegador no hace peticiones entre orígenes: el
+backend puede dejar CORS cerrado (sin orígenes permitidos) y las cookies pueden ser `SameSite=Strict`.
+
+```yaml
+version: "1"
+app:
+  name: mi-spa
+  hostname: mi-spa.example.com
+  config_maps:
+    .env: |
+      VITE_API_URL=/api
+  proxy:
+    - path: /api                         # mi-spa.example.com/api/x → https://api.example.com/x
+      target: https://api.example.com
+    - path: /v1
+      target: https://appwrite.example.com/v1
+      websocket: true                    # también los upgrades websocket (realtime)
+    - path: /files
+      target: https://files.example.com
+      strip_prefix: false                # /files/x → https://files.example.com/files/x
+```
+
+| Campo | Valor |
+|---|---|
+| `path` | Prefijo público, p. ej. `/api`: letras, números y `. _ ~ -`, sin segmentos `.` ni `..`. Dos reglas no pueden solaparse. |
+| `target` | Destino fijo, `http(s)://host[:puerto][/ruta]`, sin query, credenciales ni `%`. No puede ser el hostname de la propia app. |
+| `strip_prefix` | Por defecto `true`: el backend no ve el prefijo. |
+| `websocket` | Por defecto `false`. |
+
+Las reglas se validan al guardar (formulario, API o `swarm apps push`) y se escriben al desplegar
+en un bloque `# BEGIN swarm-proxy … # END swarm-proxy` al principio de `public/.htaccess`, antes
+del fallback de la SPA o del front controller. Si la app no trae `.htaccess` y hay `index.html`,
+se añade también el fallback de la SPA (`# BEGIN swarm-spa-fallback`). Si se quitan las reglas,
+en el siguiente despliegue se retiran los bloques y queda el `.htaccess` de la app.
+
+Qué hace cada regla:
+
+- Reenvía el resto del path tal como llegó (sin decodificar) y la query. Rechaza los segmentos
+  `.` y `..`, también codificados, para no salir de la ruta del destino: esas peticiones las
+  resuelve la SPA.
+- Quita las cabeceras `Forwarded` y `X-Forwarded-*` que manda el cliente y pone
+  `X-Forwarded-Proto`; `mod_proxy` añade `X-Forwarded-For`, `X-Forwarded-Host` y `X-Forwarded-Server`.
+- Devuelve al dominio de la app las redirecciones del backend (`Location`) y quita el `Domain`
+  de sus cookies.
+
+Requisitos del servidor, que no se pueden poner en un `.htaccess`:
+
+- Módulos `mod_rewrite`, `mod_headers`, `mod_proxy`, `mod_proxy_http` y, con `websocket`,
+  `mod_proxy_wstunnel`.
+- En el virtual host de la app:
+
+  ```apache
+  SSLProxyEngine On               # destinos https; sin esto el proxy responde 500
+  SSLProxyVerify require
+  SSLProxyCheckPeerName On
+  AllowEncodedSlashes NoDecode    # si la API recibe %2F en el path (sin esto, 404)
+  <Directory /var/www/html/mi-spa.example.com/public>
+      AllowOverride FileInfo      # RewriteRule, RequestHeader y Header
+  </Directory>
+  ```
+
+El backend debe fiarse de `X-Forwarded-*` solo si la petición viene del Apache. No proxifiques un
+proveedor OIDC: su `issuer` tiene que seguir siendo su propio dominio.
 
 ### Servidor MCP
 

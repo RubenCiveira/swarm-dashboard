@@ -137,7 +137,8 @@ export async function pushDescriptor(
   }
 
   if (existing) {
-    await client.put(`/api/apps/${existing.id}`, payload);
+    const res = await client.put<{ success: boolean; message?: string }>(`/api/apps/${existing.id}`, payload);
+    if (!res.data.success) throw new Error(`Error al actualizar: ${res.data.message ?? 'desconocido'}`);
     return { action: 'updated', id: existing.id };
   }
 

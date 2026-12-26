@@ -26,6 +26,7 @@ class Database
             '2.4.0' => $this->v2_4_0(),
             '2.5.0' => $this->v2_5_0(),
             '2.6.0' => $this->v2_6_0(),
+            '2.7.0' => $this->v2_7_0(),
         ]);
         $this->applyMigrations();
     }
@@ -323,6 +324,12 @@ class Database
             );
             CREATE INDEX IF NOT EXISTS idx_deploy_jobs_app ON deploy_jobs(app_id);
             SQL;
+    }
+
+    private function v2_7_0(): string
+    {
+        // Reglas de proxy (JSON): rutas del dominio de la app que Apache reenvía a un backend
+        return "ALTER TABLE apps ADD COLUMN proxy_rules TEXT DEFAULT NULL;";
     }
 
 }
