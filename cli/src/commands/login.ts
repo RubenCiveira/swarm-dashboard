@@ -13,7 +13,8 @@ export function registerLogin(program: Command): void {
     .description('Autenticarse contra Swarm Dashboard via Google OAuth')
     .requiredOption('-h, --host <url>', 'URL del servidor Swarm Dashboard (ej: http://localhost/dev/swarm-dashboard/public)')
     .option('--profile <name>', 'Nombre del perfil a guardar', 'default')
-    .action(async (opts: { host: string; profile: string }) => {
+    .option('--scope <alcance>', 'Token restringido: "ephemeral" (solo apps y bases de datos efímeras, para CI)')
+    .action(async (opts: { host: string; profile: string; scope?: string }) => {
       const server = opts.host.replace(/\/$/, '');
       const client = anonClient(server);
 
@@ -21,7 +22,9 @@ export function registerLogin(program: Command): void {
 
       let loginRequest: { code: string; url: string; expires_in: number };
       try {
-        const res = await client.get<typeof loginRequest>('/api/auth/login-request');
+        const res = await client.get<typeof loginRequest>('/api/auth/login-request', {
+          params: opts.scope ? { scope: opts.scope } : {},
+        });
         loginRequest = res.data;
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : String(err);
@@ -69,6 +72,7 @@ export function registerLogin(program: Command): void {
             });
             console.log('');
             console.log(chalk.green(`✓ Autenticado como ${data.name} <${data.email}>`));
+            if (opts.scope) console.log(chalk.yellow(`  Token restringido: ${opts.scope}`));
             console.log(chalk.dim(`  Perfil guardado: ${opts.profile}`));
             return;
           }

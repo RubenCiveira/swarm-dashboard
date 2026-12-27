@@ -9,7 +9,7 @@ class DatabaseManager {
     
     public function getAllDatabases() {
         $stmt = $this->db->query("
-            SELECT id, name, db_name, db_type, db_host, db_port, db_username, description, status, created_at 
+            SELECT id, name, db_name, db_type, db_host, db_port, db_username, description, status, ephemeral, provisioned, created_at 
             FROM databases 
             ORDER BY name ASC
         ");
@@ -28,6 +28,11 @@ class DatabaseManager {
                 empty($data['db_username']) || empty($data['db_password'])) {
                 return ['success' => false, 'message' => 'Faltan campos obligatorios'];
             }
+            $data['db_host'] = $data['db_host'] ?? 'localhost';
+            if ($error = $this->fieldsError($data, null)) {
+                return ['success' => false, 'message' => $error];
+            }
+            $ephemeral = filter_var($data['ephemeral'] ?? false, FILTER_VALIDATE_BOOLEAN) ? 1 : 0;
             
             // Establecer puerto por defecto según el tipo
             $defaultPort = $data['db_type'] === 'pgsql' ? 5432 : 3306;
@@ -37,19 +42,20 @@ class DatabaseManager {
             $encryptedPassword = $this->encryptPassword($data['db_password']);
             
             $stmt = $this->db->prepare("
-                INSERT INTO databases (name, db_name, db_type, db_host, db_port, db_username, db_password, description) 
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO databases (name, db_name, db_type, db_host, db_port, db_username, db_password, description, ephemeral) 
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             ");
             
             $stmt->execute([
                 $data['name'],
                 $data['db_name'],
                 $data['db_type'],
-                $data['db_host'] ?? 'localhost',
+                $data['db_host'],
                 $port,
                 $data['db_username'],
                 $encryptedPassword,
-                $data['description'] ?? ''
+                $data['description'] ?? '',
+                $ephemeral,
             ]);
             
             return [
@@ -65,6 +71,21 @@ class DatabaseManager {
     
     public function updateDatabase($id, $data) {
         try {
+            $current = $this->getDatabase($id);
+            if (!$current) {
+                return ['success' => false, 'message' => 'Base de datos no encontrada'];
+            }
+            if ($error = $this->fieldsError($data, (int)$id)) {
+                return ['success' => false, 'message' => $error];
+            }
+            if ((int)$current['ephemeral'] === 1) {
+                // Lo que se borra al purgar no puede pasar a apuntar a otra base
+                foreach (['db_name', 'db_username', 'db_host', 'db_type'] as $field) {
+                    if ((string)$data[$field] !== (string)$current[$field]) {
+                        return ['success' => false, 'message' => "En una base de datos efímera no se puede cambiar {$field}"];
+                    }
+                }
+            }
             $encryptedPassword = !empty($data['db_password']) ? $this->encryptPassword($data['db_password']) : null;
             
             $defaultPort = $data['db_type'] === 'pgsql' ? 5432 : 3306;
@@ -114,6 +135,63 @@ class DatabaseManager {
         }
     }
     
+    /**
+     * Nombres que acaban dentro del SQL de administración (CREATE/DROP con el usuario root) o del
+     * DSN: solo letras, números y _ (el host, también . y -). Motivo del rechazo, o null.
+     */
+    private function identifiersError(array $data): ?string {
+        if (!preg_match('/^[A-Za-z0-9_]{1,64}$/', (string)($data['db_name'] ?? ''))) {
+            return 'Nombre de base de datos no válido (letras, números y _, hasta 64)';
+        }
+        if (!preg_match('/^[A-Za-z0-9_]{1,32}$/', (string)($data['db_username'] ?? ''))) {
+            return 'Usuario de base de datos no válido (letras, números y _, hasta 32)';
+        }
+        if (!preg_match('/^[A-Za-z0-9.-]{1,253}$/', (string)($data['db_host'] ?? ''))) {
+            return 'Host de base de datos no válido';
+        }
+        if (!in_array($data['db_type'] ?? '', ['mariadb', 'mysql', 'pgsql'], true)) {
+            return 'Tipo de base de datos no válido (mariadb o pgsql)';
+        }
+        if ($data['db_type'] === 'pgsql' && (stripos($data['db_name'], 'pg_') === 0 || stripos($data['db_username'], 'pg_') === 0)) {
+            return 'En PostgreSQL los nombres que empiezan por pg_ están reservados';
+        }
+        return null;
+    }
+
+    /** Además de los nombres: el nombre visible no se repite, ni la misma base o usuario en el mismo host. */
+    private function fieldsError(array $data, ?int $exceptId): ?string {
+        if ($error = $this->identifiersError($data)) {
+            return $error;
+        }
+        $stmt = $this->db->prepare("
+            SELECT name FROM databases
+            WHERE id <> ? AND (name = ? OR (db_host = ? AND (db_name = ? OR db_username = ?)))
+        ");
+        $stmt->execute([$exceptId ?? 0, $data['name'] ?? '', $data['db_host'], $data['db_name'], $data['db_username']]);
+        $other = $stmt->fetchColumn();
+        return $other === false ? null : "Choca con la base de datos ya registrada {$other} (mismo nombre, base o usuario)";
+    }
+
+    /** Si la base o el usuario ya existen en el servidor, el motivo; si no, null. */
+    private function existsError(PDO $pdo, array $database, string $type): ?string {
+        if ($type === 'pgsql') {
+            $db = $pdo->prepare("SELECT 1 FROM pg_database WHERE datname = ?");
+            $user = $pdo->prepare("SELECT 1 FROM pg_roles WHERE rolname = ?");
+        } else {
+            $db = $pdo->prepare("SELECT 1 FROM information_schema.schemata WHERE schema_name = ?");
+            $user = $pdo->prepare("SELECT 1 FROM mysql.user WHERE user = ?");
+        }
+        $db->execute([$database['db_name']]);
+        if ($db->fetchColumn()) {
+            return "La base {$database['db_name']} ya existe en el servidor: una base efímera tiene que ser nueva";
+        }
+        $user->execute([$database['db_username']]);
+        if ($user->fetchColumn()) {
+            return "El usuario {$database['db_username']} ya existe en el servidor: una base efímera necesita uno nuevo";
+        }
+        return null;
+    }
+
     public function deleteDatabase($id) {
         try {
             // Verificar si hay aplicaciones usando esta base de datos
@@ -175,6 +253,12 @@ class DatabaseManager {
         
         $password = $this->decryptPassword($database['db_password']);
         $logContent = "Configurando base de datos: {$database['name']}\n";
+        if ($error = $this->identifiersError($database)) {
+            return ['success' => false, 'message' => $error];
+        }
+        // Hasta que swarm la haya creado, una base efímera tiene que ser nueva (base y usuario): al
+        // purgar se borran, y no pueden ser unos que ya existían. Si falla a medias, se deshace.
+        $database['fresh_only'] = (int)$database['ephemeral'] === 1 && (int)$database['provisioned'] !== 1;
         
         try {
             if ($database['db_type'] === 'pgsql') {
@@ -186,6 +270,9 @@ class DatabaseManager {
             if ($result['success']) {
                 $stmt = $this->db->prepare("UPDATE databases SET status = 'active' WHERE id = ?");
                 $stmt->execute([$id]);
+                if ($database['fresh_only']) {
+                    $this->db->prepare("UPDATE databases SET provisioned = 1 WHERE id = ?")->execute([$id]);
+                }
             }
             
             return $result;
@@ -197,17 +284,24 @@ class DatabaseManager {
     
     private function setupPostgreSQL($database, $password) {
         $logContent = "Configurando PostgreSQL...\n";
+        $pdo = null;
+        $created = ['db' => false, 'user' => false];
         
         try {
             // Conectar como superusuario (postgres)
             $dsn = "pgsql:host={$database['db_host']};port={$database['db_port']};dbname=postgres";
-            $pdo = new PDO($dsn, ConfigManager::get('PG_SQL_USER'), ConfigManager::get('PG_SQL_USER'));
+            $pdo = new PDO($dsn, ConfigManager::get('PG_SQL_USER'), ConfigManager::get('PG_SQL_PASS'));
+            $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+            if ($database['fresh_only'] && ($error = $this->existsError($pdo, $database, 'pgsql'))) {
+                return ['success' => false, 'message' => $error];
+            }
             
             // Crear base de datos si no existe
             $stmt = $pdo->prepare("SELECT 1 FROM pg_database WHERE datname = ?");
             $stmt->execute([$database['db_name']]);
             if (!$stmt->fetch()) {
                 $pdo->exec("CREATE DATABASE \"{$database['db_name']}\"");
+                $created['db'] = true;
                 $logContent .= "Base de datos '{$database['db_name']}' creada\n";
             }
             
@@ -215,7 +309,8 @@ class DatabaseManager {
             $stmt = $pdo->prepare("SELECT 1 FROM pg_roles WHERE rolname = ?");
             $stmt->execute([$database['db_username']]);
             if (!$stmt->fetch()) {
-                $pdo->exec("CREATE USER \"{$database['db_username']}\" WITH PASSWORD '{$password}'");
+                $pdo->exec("CREATE USER \"{$database['db_username']}\" WITH PASSWORD " . $pdo->quote($password));
+                $created['user'] = true;
                 $logContent .= "Usuario '{$database['db_username']}' creado\n";
             }
             
@@ -226,24 +321,33 @@ class DatabaseManager {
             return ['success' => true, 'message' => 'PostgreSQL configurado exitosamente', 'logs' => $logContent];
             
         } catch (PDOException $e) {
-            return ['success' => false, 'message' => 'Error PostgreSQL: ' . $e->getMessage()];
+            $undone = $database['fresh_only'] && $pdo ? $this->undo($pdo, $database, $created, 'pgsql') : '';
+            return ['success' => false, 'message' => 'Error PostgreSQL: ' . $e->getMessage() . $undone];
         }
     }
     
     private function setupMariaDB($database, $password) {
         $logContent = "Configurando MariaDB/MySQL...\n";
+        $pdo = null;
+        $created = ['db' => false, 'user' => false];
         
         try {
             // Conectar como root
             $dsn = "mysql:host={$database['db_host']};port={$database['db_port']}";
             $pdo = new PDO($dsn, ConfigManager::get('MARIA_DB_USER'), ConfigManager::get('MARIA_DB_PASS'));
+            $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+            if ($database['fresh_only'] && ($error = $this->existsError($pdo, $database, 'mariadb'))) {
+                return ['success' => false, 'message' => $error];
+            }
             
-            // Crear base de datos si no existe
+            // Crear base de datos si no existe (con fresh_only ya se ha visto que no existían)
             $pdo->exec("CREATE DATABASE IF NOT EXISTS `{$database['db_name']}`");
+            $created['db'] = $database['fresh_only'];
             $logContent .= "Base de datos '{$database['db_name']}' verificada/creada\n";
             
             // Crear usuario si no existe
-            $pdo->exec("CREATE USER IF NOT EXISTS '{$database['db_username']}'@'localhost' IDENTIFIED BY '{$password}'");
+            $pdo->exec("CREATE USER IF NOT EXISTS '{$database['db_username']}'@'localhost' IDENTIFIED BY " . $pdo->quote($password));
+            $created['user'] = $database['fresh_only'];
             $logContent .= "Usuario '{$database['db_username']}' verificado/creado\n";
             
             // Otorgar permisos
@@ -254,14 +358,44 @@ class DatabaseManager {
             return ['success' => true, 'message' => 'MariaDB/MySQL configurado exitosamente', 'logs' => $logContent];
             
         } catch (PDOException $e) {
-            return ['success' => false, 'message' => 'Error MariaDB/MySQL: ' . $e->getMessage()];
+            $undone = $database['fresh_only'] && $pdo ? $this->undo($pdo, $database, $created, 'mariadb') : '';
+            return ['success' => false, 'message' => 'Error MariaDB/MySQL: ' . $e->getMessage() . $undone];
+        }
+    }
+
+    /** Deshace lo que una preparación fallida de una base nueva llegó a crear. */
+    private function undo(PDO $pdo, array $database, array $created, string $type): string {
+        try {
+            if ($type === 'pgsql') {
+                if ($created['user']) $pdo->exec("DROP USER IF EXISTS \"{$database['db_username']}\"");
+                if ($created['db']) $pdo->exec("DROP DATABASE IF EXISTS \"{$database['db_name']}\"");
+            } else {
+                if ($created['user']) $pdo->exec("DROP USER IF EXISTS '{$database['db_username']}'@'localhost'");
+                if ($created['db']) $pdo->exec("DROP DATABASE IF EXISTS `{$database['db_name']}`");
+            }
+            return ($created['db'] || $created['user']) ? ' (se ha deshecho lo creado)' : '';
+        } catch (PDOException $e) {
+            return ' (y no se pudo deshacer: ' . $e->getMessage() . ')';
         }
     }
     
-    public function dropDatabaseAndUser($id) {
+    /**
+     * DROP de la base y de su usuario. Con $requireEphemeral (peticiones con token de API) solo
+     * para bases efímeras: el borrado de una base real queda para la web.
+     */
+    public function dropDatabaseAndUser($id, bool $requireEphemeral = false) {
         $database = $this->getDatabase($id);
         if (!$database) {
             return ['success' => false, 'message' => 'Base de datos no encontrada'];
+        }
+        if ($requireEphemeral && (int)$database['ephemeral'] !== 1) {
+            return ['success' => false, 'message' => "La base de datos {$database['name']} no es efímera: bórrala desde la web"];
+        }
+        if ((int)$database['ephemeral'] === 1 && (int)$database['provisioned'] !== 1) {
+            return ['success' => false, 'message' => "La base de datos {$database['name']} no la creó swarm: no se borra en el servidor"];
+        }
+        if ($error = $this->identifiersError($database)) {
+            return ['success' => false, 'message' => $error];
         }
         
         $password = $this->decryptPassword($database['db_password']);
@@ -275,7 +409,7 @@ class DatabaseManager {
             }
             
             if ($result['success']) {
-                $stmt = $this->db->prepare("UPDATE databases SET status = 'inactive' WHERE id = ?");
+                $stmt = $this->db->prepare("UPDATE databases SET status = 'inactive', provisioned = 0 WHERE id = ?");
                 $stmt->execute([$id]);
             }
             
@@ -295,7 +429,7 @@ class DatabaseManager {
             $pdo = new PDO($dsn, ConfigManager::get('PG_SQL_USER'), ConfigManager::get('PG_SQL_PASS'));
             
             // Terminar conexiones activas a la base de datos
-            $pdo->exec("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '{$database['db_name']}' AND pid <> pg_backend_pid()");
+            $pdo->prepare("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = ? AND pid <> pg_backend_pid()")->execute([$database['db_name']]);
             $logContent .= "Conexiones activas terminadas\n";
             
             // Eliminar base de datos

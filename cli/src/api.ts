@@ -3,6 +3,7 @@
  * Nothing here writes to stdout or calls process.exit: errors are thrown, progress goes to `log`.
  */
 import type { AxiosInstance } from 'axios';
+import { randomBytes } from 'node:crypto';
 import {
   apiAppToDescriptor,
   descriptorToApiPayload,
@@ -86,6 +87,11 @@ export interface PushOptions {
   dryRun?: boolean;
   createOnly?: boolean;
   updateOnly?: boolean;
+  /** Overrides of the descriptor, for scripts that reuse one descriptor per test environment. */
+  name?: string;
+  hostname?: string;
+  database?: string;
+  ephemeral?: boolean;
 }
 
 export interface PushResult {
@@ -101,8 +107,26 @@ export async function pushDescriptor(
   opts: PushOptions = {},
   log: Logger = noop,
 ): Promise<PushResult> {
-  if (!descriptor?.app?.name) throw new Error('El descriptor no es válido (falta app.name)');
+  if (!descriptor?.app) throw new Error('El descriptor no es válido (falta app)');
+  descriptor = {
+    ...descriptor,
+    app: {
+      ...descriptor.app,
+      ...(opts.name ? { name: opts.name } : {}),
+      ...(opts.hostname ? { hostname: opts.hostname } : {}),
+      ...(opts.database ? { database: opts.database } : {}),
+      ...(opts.ephemeral ? { ephemeral: true } : {}),
+    },
+  };
+  if (!descriptor.app.name) throw new Error('El descriptor no es válido (falta app.name)');
   const name = descriptor.app.name;
+
+  // database (name) → database_id
+  let databaseId = descriptor.app.database_id ?? null;
+  if (descriptor.app.database) {
+    databaseId = (await resolveDatabase(client, descriptor.app.database)).id;
+    log(`database "${descriptor.app.database}" → id: ${databaseId}`);
+  }
 
   // git_credential (name) → git_credential_id
   let credentialId = descriptor.app.git_credential_id ?? null;
@@ -123,6 +147,7 @@ export async function pushDescriptor(
 
   const payload = descriptorToApiPayload(descriptor, workspaceId);
   payload.git_credential_id = credentialId;
+  payload.database_id = databaseId;
 
   const existing = (await listApps(client)).find((a) => a.name === name);
   if (existing && opts.createOnly) throw new Error(`La app "${name}" ya existe (--create-only)`);
@@ -168,6 +193,124 @@ export async function getDeployLogs(client: AxiosInstance, nameOrId: string | nu
   const { id } = await resolveApp(client, nameOrId);
   const logs = (await client.get<{ logs: DeployLog[] }>(`/api/apps/${id}/logs`)).data.logs ?? [];
   return logs.slice(-last);
+}
+
+/**
+ * Tears down an ephemeral app: its folder, its database when that is ephemeral too and no other
+ * app uses it (DROP of database and user), and the app. The server refuses non-ephemeral apps.
+ */
+export async function purgeApp(client: AxiosInstance, nameOrId: string | number): Promise<ActionResult & { name: string }> {
+  const app = await resolveApp(client, nameOrId);
+  const res = await client.post<ActionResult>(`/api/apps/${app.id}/purge`);
+  return { ...res.data, name: app.name };
+}
+
+// ─── Databases ───────────────────────────────────────────────────────────────
+
+export const DB_TYPES = ['mariadb', 'pgsql'] as const;
+export type DbType = (typeof DB_TYPES)[number];
+
+export interface ApiDatabase {
+  id: number;
+  name: string;
+  db_name: string;
+  db_type: string;
+  db_host: string;
+  db_port: number;
+  db_username: string;
+  description: string | null;
+  status: string;
+  ephemeral: number;
+  created_at: string;
+}
+
+export interface DatabaseInput {
+  name: string;
+  type?: DbType;
+  dbName?: string;
+  username?: string;
+  password?: string;
+  host?: string;
+  port?: number;
+  description?: string;
+  ephemeral?: boolean;
+  /** Create the database and its user on the server right away (default true). */
+  setup?: boolean;
+}
+
+export async function listDatabases(client: AxiosInstance): Promise<ApiDatabase[]> {
+  return (await client.get<ApiDatabase[]>('/api/databases')).data;
+}
+
+/** Accepts a numeric id or an exact database name (the dashboard name, not db_name). */
+export async function resolveDatabase(client: AxiosInstance, nameOrId: string | number): Promise<ApiDatabase> {
+  const key = String(nameOrId);
+  const list = await listDatabases(client);
+  const found = /^\d+$/.test(key) ? list.find((d) => d.id === parseInt(key, 10)) : list.find((d) => d.name === key);
+  if (!found) throw new Error(`No se encontró ninguna base de datos "${key}" (swarm db list)`);
+  return found;
+}
+
+/** Identifier for the database and its user: letters, digits and _, lowercase. */
+export function toIdentifier(value: string, max: number): string {
+  const id = value.toLowerCase().replace(/[^a-z0-9_]+/g, '_').replace(/^_+|_+$/g, '').slice(0, max);
+  if (!id) throw new Error(`No se puede derivar un identificador de "${value}": indica --db-name / --user`);
+  return id;
+}
+
+export async function createDatabase(
+  client: AxiosInstance,
+  input: DatabaseInput,
+  log: Logger = noop,
+): Promise<ActionResult & { id: number; name: string; db_name: string; username: string }> {
+  const dbName = input.dbName ?? toIdentifier(input.name, 64);
+  const username = input.username ?? toIdentifier(input.name, 32);
+  const password = input.password ?? randomBytes(18).toString('base64url');
+  const res = await client.post<{ success: boolean; message?: string; database_id?: number | string }>('/api/databases', {
+    name: input.name,
+    db_type: input.type ?? 'mariadb',
+    db_name: dbName,
+    db_username: username,
+    db_password: password,
+    db_host: input.host ?? 'localhost',
+    db_port: input.port ?? '',
+    description: input.description ?? '',
+    ephemeral: input.ephemeral === true,
+  });
+  if (!res.data.success || res.data.database_id == null) {
+    throw new Error(`Error al registrar la base de datos: ${res.data.message ?? 'desconocido'}`);
+  }
+  const id = Number(res.data.database_id);
+  log(`Base de datos "${input.name}" registrada (id: ${id}, base: ${dbName}, usuario: ${username})`);
+  if (input.setup === false) {
+    return { success: true, id, name: input.name, db_name: dbName, username, message: 'Registrada (sin crear en el servidor)' };
+  }
+  const setup = (await client.post<ActionResult>(`/api/databases/${id}/setup`)).data;
+  if (!setup.success) {
+    // Sin crear en el servidor no sirve: se quita el registro para poder reintentar con el mismo nombre
+    const removed = await client.delete<ActionResult>(`/api/databases/${id}`).then((r) => r.data.success, () => false);
+    throw new Error(
+      `No se pudo crear en el servidor: ${setup.message ?? 'desconocido'}` +
+        (removed ? '' : ` (queda registrada con id ${id}: quítala en la web)`),
+    );
+  }
+  return { ...setup, id, name: input.name, db_name: dbName, username };
+}
+
+/**
+ * DROP of the database and its user on the server, then removes it from the dashboard
+ * (unless keepRecord). Through the API only ephemeral databases can be dropped.
+ */
+export async function dropDatabase(
+  client: AxiosInstance,
+  nameOrId: string | number,
+  keepRecord = false,
+): Promise<ActionResult & { name: string }> {
+  const db = await resolveDatabase(client, nameOrId);
+  const drop = (await client.post<ActionResult>(`/api/databases/${db.id}/drop`)).data;
+  if (!drop.success || keepRecord) return { ...drop, name: db.name };
+  const removed = (await client.delete<ActionResult>(`/api/databases/${db.id}`)).data;
+  return { ...removed, logs: drop.logs, name: db.name };
 }
 
 // ─── Git credentials ─────────────────────────────────────────────────────────

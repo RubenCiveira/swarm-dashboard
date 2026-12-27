@@ -27,6 +27,7 @@ class Database
             '2.5.0' => $this->v2_5_0(),
             '2.6.0' => $this->v2_6_0(),
             '2.7.0' => $this->v2_7_0(),
+            '2.8.0' => $this->v2_8_0(),
         ]);
         $this->applyMigrations();
     }
@@ -330,6 +331,20 @@ class Database
     {
         // Reglas de proxy (JSON): rutas del dominio de la app que Apache reenvía a un backend
         return "ALTER TABLE apps ADD COLUMN proxy_rules TEXT DEFAULT NULL;";
+    }
+
+    private function v2_8_0(): string
+    {
+        // ephemeral: entornos de prueba que se pueden purgar (app + ficheros + DROP de su base)
+        // provisioned: la base efímera y su usuario los creó swarm desde cero; solo entonces hay DROP
+        // scope: alcance del token de API (NULL = completo; "ephemeral" = solo recursos efímeros)
+        return <<<SQL
+            ALTER TABLE apps ADD COLUMN ephemeral INTEGER NOT NULL DEFAULT 0;
+            ALTER TABLE databases ADD COLUMN ephemeral INTEGER NOT NULL DEFAULT 0;
+            ALTER TABLE databases ADD COLUMN provisioned INTEGER NOT NULL DEFAULT 0;
+            ALTER TABLE api_tokens ADD COLUMN scope TEXT DEFAULT NULL;
+            ALTER TABLE login_requests ADD COLUMN scope TEXT DEFAULT NULL;
+            SQL;
     }
 
 }

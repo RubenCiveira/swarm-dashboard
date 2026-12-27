@@ -9,6 +9,7 @@ export interface ApiApp {
   directory: string;
   git_credential_id: number | null;
   database_id: number | null;
+  database_name?: string | null;
   workspace_id: number | null;
   workspace_name: string | null;
   config_maps: string | null;
@@ -22,6 +23,7 @@ export interface ApiApp {
   branch: string | null;
   auto_deploy: number | null;
   proxy_rules: string | null;
+  ephemeral?: number | null;
   status: string;
   last_deployment: string | null;
 }
@@ -39,7 +41,9 @@ export interface AppDescriptor {
     auto_deploy?: boolean;       // deploy on GitHub push to that branch (webhook)
     git_credential?: string;     // credential name (swarm credentials list); takes precedence over git_credential_id
     git_credential_id?: number | null;
+    database?: string;           // database name (swarm db list); takes precedence over database_id
     database_id?: number | null;
+    ephemeral?: boolean;         // test environment: purgeable, manageable by --scope ephemeral tokens; set on create only
     log?: { type: string; path: string };
     traces?: { type: string; path: string };
     cron?: { path: string; period: string };
@@ -81,8 +85,10 @@ export function apiAppToDescriptor(app: ApiApp): AppDescriptor {
   if (app.workspace_name)            descriptor.app.workspace          = app.workspace_name;
   if (app.branch)                    descriptor.app.branch             = app.branch;
   if (Number(app.auto_deploy) === 1) descriptor.app.auto_deploy        = true;
+  if (Number(app.ephemeral) === 1)   descriptor.app.ephemeral          = true;
   if (app.git_credential_id != null) descriptor.app.git_credential_id = app.git_credential_id;
-  if (app.database_id != null)       descriptor.app.database_id        = app.database_id;
+  if (app.database_name)             descriptor.app.database           = app.database_name;
+  else if (app.database_id != null)  descriptor.app.database_id        = app.database_id;
 
   if (app.log_type && app.log_path) {
     descriptor.app.log = { type: app.log_type, path: app.log_path };
@@ -142,6 +148,7 @@ export function descriptorToApiPayload(
     build_output:      app.build?.output ?? null,
     branch:            app.branch ?? null,
     auto_deploy:       app.auto_deploy === true,
+    ephemeral:         app.ephemeral,  // undefined → omitted: on update the server keeps it
     config_maps:       app.config_maps ? JSON.stringify(app.config_maps) : '',
     proxy_rules:       app.proxy && app.proxy.length > 0 ? JSON.stringify(app.proxy) : '',
   };

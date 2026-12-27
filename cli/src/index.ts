@@ -1,3 +1,4 @@
+import chalk from 'chalk';
 import { Command } from 'commander';
 import { registerLogin }      from './commands/login.js';
 import { registerLogout }     from './commands/logout.js';
@@ -12,6 +13,7 @@ import { registerCredentials } from './commands/credentials.js';
 import { registerMcp, USAGE } from './commands/mcp.js';
 import { registerWebhook }    from './commands/webhook.js';
 import { registerCi }         from './commands/ci.js';
+import { registerDb }         from './commands/db.js';
 
 const program = new Command();
 
@@ -35,6 +37,7 @@ registerAppsDelete(appsCmd);
 registerAppsClean(appsCmd);
 
 registerCredentials(program);
+registerDb(program);
 registerMcp(program);
 registerWebhook(program);
 registerCi(program);
@@ -45,4 +48,8 @@ program
   .description('Chuleta de comandos y formato del descriptor')
   .action(() => console.log(USAGE));
 
-program.parse();
+// Errores no capturados de cualquier comando (403 de un token restringido, red...): mensaje, no traza
+program.parseAsync().catch((err: unknown) => {
+  console.error(chalk.red(`\n✗ ${err instanceof Error ? err.message : String(err)}`));
+  process.exit(1);
+});

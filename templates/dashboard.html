@@ -1473,6 +1473,18 @@
                 </small>
               </div>
 
+              <div class="form-group">
+                <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+                  <input type="checkbox" id="app-ephemeral" />
+                  App efímera (entorno de prueba)
+                </label>
+                <small>
+                  Solo al crearla. Se puede purgar de una vez (carpeta, app y su base de datos si también es
+                  efímera) y la pueden gestionar los tokens restringidos (<code>swarm login --scope ephemeral</code>).
+                  Su hostname tiene que ser nuevo.
+                </small>
+              </div>
+
               <div class="form-group" id="app-deploy-token-group" style="display:none">
                 <label for="app-deploy-token" class="form-label">Token de despliegue (GitHub Actions)</label>
                 <div style="display:flex;gap:8px">
@@ -1673,6 +1685,13 @@
                       class="form-input"
                       placeholder="Descripción opcional"
                     />
+                  </div>
+
+                  <div class="form-group">
+                    <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+                      <input type="checkbox" id="new-db-ephemeral" />
+                      Base de datos efímera (se borra al purgar la app)
+                    </label>
                   </div>
 
                   <div
@@ -2355,6 +2374,7 @@
         document.getElementById("new-db-username").value = "";
         document.getElementById("new-db-password").value = "";
         document.getElementById("new-db-description").value = "";
+        document.getElementById("new-db-ephemeral").checked = false;
       }
 
       function toggleCronInput() {
@@ -2381,6 +2401,7 @@
           db_username: document.getElementById("new-db-username").value,
           db_password: document.getElementById("new-db-password").value,
           description: document.getElementById("new-db-description").value,
+          ephemeral: document.getElementById("new-db-ephemeral").checked,
         };
 
         if (
@@ -2767,6 +2788,7 @@
         document.getElementById("modal-title").textContent = "Nueva Aplicación";
         document.getElementById("app-deploy-token-group").style.display = "none";
         document.getElementById("app-form").reset();
+        document.getElementById("app-ephemeral").disabled = false;
         document.getElementById("new-database-form").style.display = "none";
 
         document.getElementById("app-modal").style.display = "block";
@@ -2835,6 +2857,8 @@
             : "";
           document.getElementById("app-branch").value = app.branch || "";
           document.getElementById("app-auto-deploy").checked = Number(app.auto_deploy) === 1;
+          document.getElementById("app-ephemeral").checked = Number(app.ephemeral) === 1;
+          document.getElementById("app-ephemeral").disabled = true;
           loadDeployToken(id);
           document.getElementById("configMapInput").value = app.config_maps;
           document.getElementById("app-workspace").value = app.workspace_id || "";
@@ -3255,6 +3279,7 @@
             proxy_rules: document.getElementById("app-proxy-rules").value.trim() || null,
             branch: document.getElementById("app-branch").value.trim() || null,
             auto_deploy: document.getElementById("app-auto-deploy").checked,
+            ephemeral: document.getElementById("app-ephemeral").checked,
             database_id: document.getElementById("app-database").value || null,
             config_maps:
               document.getElementById("configMapInput").value || null,
@@ -3717,6 +3742,7 @@
         document.getElementById("modal-title").textContent = "Nueva Aplicación";
         document.getElementById("app-deploy-token-group").style.display = "none";
         document.getElementById("app-form").reset();
+        document.getElementById("app-ephemeral").disabled = false;
         document.getElementById("new-database-form").style.display = "none";
 
         // Resetear pestañas

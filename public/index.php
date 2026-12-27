@@ -168,6 +168,12 @@ $app->post('/api/apps/{id}/clean', function (Request $request, Response $respons
     return $response->withHeader('Content-Type', 'application/json');
 });
 
+$app->post('/api/apps/{id}/purge', function (Request $request, Response $response, $args) use ($appManager) {
+    $result = $appManager->purgeApp($args['id']);
+    $response->getBody()->write(json_encode($result));
+    return $response->withHeader('Content-Type', 'application/json')->withStatus($result['success'] ? 200 : 400);
+});
+
 $app->post('/api/apps/{id}/deploy', function (Request $request, Response $response, $args) use ($appManager) {
     $result = $appManager->deployApp($args['id']);
     $response->getBody()->write(json_encode($result));
@@ -235,7 +241,8 @@ $app->post('/api/databases/{id}/setup', function (Request $request, Response $re
 });
 
 $app->post('/api/databases/{id}/drop', function (Request $request, Response $response, $args) use ($databaseManager) {
-    $result = $databaseManager->dropDatabaseAndUser($args['id']);
+    // Con token de API (CLI, CI, MCP) solo se borran bases efímeras; las demás, desde la web
+    $result = $databaseManager->dropDatabaseAndUser($args['id'], $request->getAttribute('api_user') !== null);
     $response->getBody()->write(json_encode($result));
     return $response->withHeader('Content-Type', 'application/json');
 });

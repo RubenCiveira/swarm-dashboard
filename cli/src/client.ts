@@ -29,6 +29,12 @@ export function makeClient(profile: Profile, exitOn401 = true): AxiosInstance {
         console.error(chalk.red('✗ No autenticado o token expirado. Ejecuta: swarm login -h <url>'));
         process.exit(1);
       }
+      // 403 (token restringido), 400... → el mensaje del servidor en vez de "status code N"
+      const data = err.response?.data as { error?: string; message?: string } | undefined;
+      const message = data?.error ?? data?.message;
+      if (err.response && message) {
+        return Promise.reject(new Error(`${message} (HTTP ${err.response.status})`));
+      }
       return Promise.reject(err);
     }
   );

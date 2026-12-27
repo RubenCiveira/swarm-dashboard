@@ -51,6 +51,14 @@ class AppManager {
             if (empty($data['name']) || empty($data['repository']) || empty($data['hostname'])) {
                 return ['success' => false, 'message' => 'Faltan campos obligatorios'];
             }
+            if ($error = $this->hostnameError($data['hostname'], null)) {
+                return ['success' => false, 'message' => $error];
+            }
+            $ephemeral = self::toFlag($data['ephemeral'] ?? false);
+            if ($ephemeral && file_exists(ConfigManager::getDirectoryForHostname($data['hostname']))) {
+                // Un entorno efímero se purga borrando su carpeta: nunca una que ya existía
+                return ['success' => false, 'message' => "Ya existe la carpeta de {$data['hostname']}: una app efímera necesita una nueva"];
+            }
             
             if (!self::isValidBranch($data['branch'] ?? null)) {
                 return ['success' => false, 'message' => 'Nombre de rama no válido'];
@@ -65,8 +73,8 @@ class AppManager {
             $directory = ConfigManager::getDirectoryForHostname($data['hostname']);
         
             $stmt = $this->db->prepare("
-                INSERT INTO apps (name, repository, hostname, directory, database_id, config_maps, git_credential_id, custom_git_token, log_type, log_path, trace_type, trace_path, cron_path, cron_period, workspace_id, build_output, branch, auto_deploy, proxy_rules) 
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO apps (name, repository, hostname, directory, database_id, config_maps, git_credential_id, custom_git_token, log_type, log_path, trace_type, trace_path, cron_path, cron_period, workspace_id, build_output, branch, auto_deploy, proxy_rules, ephemeral) 
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ");
             
             // Encriptar token personalizado si existe
@@ -95,6 +103,7 @@ class AppManager {
                 self::normalizeBranch($data['branch'] ?? null),
                 self::toFlag($data['auto_deploy'] ?? false),
                 $proxyRules,
+                $ephemeral,
             ]);
             
             $appId = $this->db->lastInsertId();
@@ -123,6 +132,23 @@ class AppManager {
     
     public function updateApp($id, $data) {
         try {
+            $current = $this->getApp($id);
+            if (!$current) {
+                return ['success' => false, 'message' => 'Aplicación no encontrada'];
+            }
+            if (empty($data['hostname'])) {
+                return ['success' => false, 'message' => 'Faltan campos obligatorios'];
+            }
+            if ($error = $this->hostnameError($data['hostname'], (int)$id)) {
+                return ['success' => false, 'message' => $error];
+            }
+            if (array_key_exists('ephemeral', $data) && $data['ephemeral'] !== null
+                && self::toFlag($data['ephemeral']) !== (int)$current['ephemeral']) {
+                return ['success' => false, 'message' => 'ephemeral solo se fija al crear la app'];
+            }
+            if ((int)$current['ephemeral'] === 1 && $data['hostname'] !== $current['hostname']) {
+                return ['success' => false, 'message' => 'El hostname de una app efímera no se puede cambiar'];
+            }
             if (!self::isValidBranch($data['branch'] ?? null)) {
                 return ['success' => false, 'message' => 'Nombre de rama no válido'];
             }
@@ -175,6 +201,85 @@ class AppManager {
         }
     }
     
+    /**
+     * Motivo por el que el hostname no vale, o null. Su carpeta es PUBLIC_PATH/hostname: nada de
+     * "..", barras ni caracteres raros, y no puede compartirla con otra app.
+     */
+    private function hostnameError(string $hostname, ?int $exceptId): ?string {
+        if (!preg_match('/^[A-Za-z0-9_]([A-Za-z0-9_-]*[A-Za-z0-9_])?(\.[A-Za-z0-9_]([A-Za-z0-9_-]*[A-Za-z0-9_])?)*$/', $hostname)
+            || strlen($hostname) > 253) {
+            return "Hostname no válido: {$hostname}";
+        }
+        $stmt = $this->db->prepare("SELECT name FROM apps WHERE lower(hostname) = lower(?) AND id <> ?");
+        $stmt->execute([$hostname, $exceptId ?? 0]);
+        $other = $stmt->fetchColumn();
+        return $other === false ? null : "El hostname {$hostname} ya lo usa la app {$other}";
+    }
+
+    /**
+     * Desmonta un entorno efímero: borra su carpeta, su base de datos si también es efímera y no la
+     * usa otra app (DROP de la base y del usuario), y la app. Se niega con apps no efímeras.
+     */
+    public function purgeApp($id) {
+        $app = $this->getApp($id);
+        if (!$app) {
+            return ['success' => false, 'message' => 'Aplicación no encontrada'];
+        }
+        if ((int)$app['ephemeral'] !== 1) {
+            return ['success' => false, 'message' => "La app {$app['name']} no es efímera: no se purga (usa clean y delete)"];
+        }
+        // Mismo bloqueo que deployApp: no se purga a mitad de un despliegue
+        $lock = fopen(sys_get_temp_dir() . "/swarm-deploy-{$app['id']}.lock", 'c');
+        if ($lock) {
+            flock($lock, LOCK_EX);
+        }
+        $log = "Purgando el entorno efímero {$app['name']}\n";
+
+        $databaseId = $app['database_id'] ?? null;
+        if ($databaseId) {
+            $database = $this->databaseManager->getDatabase($databaseId);
+            $stmt = $this->db->prepare("SELECT COUNT(*) FROM apps WHERE database_id = ? AND id <> ?");
+            $stmt->execute([$databaseId, $id]);
+            $shared = (int)$stmt->fetchColumn();
+            if (!$database) {
+                $databaseId = null;
+            } elseif ((int)$database['ephemeral'] !== 1) {
+                $log .= "Base de datos {$database['name']} no efímera: se conserva\n";
+                $databaseId = null;
+            } elseif ((int)$database['provisioned'] !== 1) {
+                $log .= "Base de datos {$database['name']} no la creó swarm: se quita del dashboard sin borrarla\n";
+            } elseif ($shared > 0) {
+                $log .= "Base de datos {$database['name']} la usan otras {$shared} apps: se conserva\n";
+                $databaseId = null;
+            } else {
+                $drop = $this->databaseManager->dropDatabaseAndUser($databaseId);
+                if (!$drop['success']) {
+                    return ['success' => false, 'message' => "No se pudo borrar la base de datos: {$drop['message']}", 'logs' => $log];
+                }
+                $log .= $drop['logs'] ?? "Base de datos {$database['name']} borrada\n";
+            }
+        }
+
+        if (file_exists($app['directory'])) {
+            if (!$this->deleteDirectory($app['directory'])) {
+                return ['success' => false, 'message' => "No se pudo borrar {$app['directory']}", 'logs' => $log];
+            }
+            $log .= "Directorio borrado: {$app['directory']}\n";
+        }
+
+        $deleted = $this->deleteApp($id);
+        if (!$deleted['success']) {
+            return ['success' => false, 'message' => $deleted['message'], 'logs' => $log];
+        }
+        $log .= "App {$app['name']} eliminada\n";
+
+        if ($databaseId) {
+            $removed = $this->databaseManager->deleteDatabase($databaseId);
+            $log .= $removed['success'] ? "Base de datos quitada del dashboard\n" : "⚠️  {$removed['message']}\n";
+        }
+        return ['success' => true, 'message' => "Entorno {$app['name']} purgado", 'logs' => $log];
+    }
+
     /**
      * Carpeta de build relativa al repo, sin barras sobrantes ni "..": vacía → NULL (autodetectar).
      */

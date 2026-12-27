@@ -242,6 +242,7 @@ swarm apps deploy mi-app
 swarm apps logs mi-app
 swarm webhook mi-app --create                     # crea el webhook de GitHub (despliegue al hacer push)
 swarm ci setup mi-app                             # o GitHub Action con condiciones previas (desde el checkout)
+swarm db list | create <nombre> | drop <nombre>   # bases de datos (ver "Entornos de prueba efímeros")
 swarm cheatsheet                                  # chuleta completa
 ```
 
@@ -260,7 +261,8 @@ app:
   branch: main                     # opcional; por defecto, la rama por defecto del repo
   auto_deploy: true                # desplegar al hacer push a esa rama (webhook de GitHub)
   git_credential: github-personal  # nombre de una credencial (swarm credentials list)
-  database_id: 3                   # opcional
+  database: mi-app-db              # opcional: nombre de "swarm db list" (o database_id: 3)
+  ephemeral: true                  # opcional, solo al crear: entorno de prueba purgable
   build:
     output: dist                   # solo proyectos npm; opcional (ver abajo)
   config_maps:                     # nombre de fichero → contenido
@@ -393,11 +395,56 @@ Requisitos del servidor, que no se pueden poner en un `.htaccess`:
 El backend debe fiarse de `X-Forwarded-*` solo si la petición viene del Apache. No proxifiques un
 proveedor OIDC: su `issuer` tiene que seguir siendo su propio dominio.
 
+### Entornos de prueba efímeros (preparar → probar → borrar)
+
+Una app o una base de datos **efímera** es un entorno de prueba: se crea, se prueba y se purga de
+una vez. Con un hostname nuevo (p. ej. aleatorio), el manejador de nombres dinámicos del servidor
+la sirve al instante desde `hosts/<hostname>/public`.
+
+```bash
+swarm login -h https://mi-servidor/swarm-dashboard/public --scope ephemeral --profile ci
+export SWARM_PROFILE=ci            # o SWARM_SERVER + SWARM_TOKEN en CI
+
+H=t$(openssl rand -hex 4).test.example.com
+swarm db create test-pr123 --ephemeral                 # base + usuario nuevos, contraseña aleatoria
+swarm apps push api.swarm.yaml --name test-pr123 --hostname $H --database test-pr123 --ephemeral
+swarm apps deploy test-pr123                           # config_maps recibe %DB_HOST%, %DB_PASS%...
+npx postman collection run ... --env-var base=https://$H   # o phpunit/playwright contra la URL
+swarm apps delete test-pr123 --purge -y                # carpeta + app + DROP de la base y su usuario
+```
+
+`swarm db create <nombre>` deriva la base y el usuario del nombre (letras, números y `_`), o los
+toma de `--db-name` y `--user`; `-t pgsql` para PostgreSQL; `--password-stdin` para dar la contraseña.
+`swarm apps push` admite `--name`, `--hostname`, `--database` y `--ephemeral` para reutilizar un
+descriptor en cada entorno.
+
+Garantías:
+
+- **Solo se borra lo efímero.** `apps delete --purge` se niega con apps no efímeras. Por API (CLI,
+  CI, MCP) solo hay `DROP` de bases efímeras; las demás se borran desde la web.
+- **Solo se borra lo que creó swarm.** Una base efímera se prepara solo si su base y su usuario no
+  existen en el servidor, y solo entonces queda marcada para poder borrarla. Si la preparación
+  falla a medias, se deshace lo creado. Su base, usuario, host y tipo no se pueden cambiar después.
+- **Nada se comparte con lo real.** `ephemeral` solo se fija al crear. Una app efímera necesita un
+  hostname nuevo, sin carpeta previa, y su hostname no se puede cambiar. Ninguna app puede repetir
+  el hostname de otra.
+- **Al purgar**, la base solo se borra si también es efímera, la creó swarm y no la usa otra app.
+
+**Tokens restringidos (`--scope ephemeral`)**: pensados para CI. Leen los listados (apps, bases de
+datos, workspaces, credenciales sin secretos) y solo crean, modifican, despliegan, purgan o borran
+apps y bases de datos efímeras. Una app efímera solo puede asociarse a una base efímera (si no,
+recibiría sus credenciales). No pueden tocar credenciales Git, backups ni nada más. La página de
+aprobación del login indica el alcance del token.
+
+Validaciones para todas las bases de datos: nombre de base y usuario con letras, números y `_`
+(hasta 64 y 32), host sin caracteres de DSN y, en PostgreSQL, sin el prefijo reservado `pg_`.
+El hostname de una app no admite `..`, barras ni espacios, porque es el nombre de su carpeta.
+
 ### Servidor MCP
 
 `swarm mcp` expone el CLI como servidor MCP (stdio) para Claude y otros asistentes:
-herramientas `apps_list`, `app_get`, `app_push`, `app_deploy`, `app_logs`, `credentials_list`,
-`credential_add`, `credential_test` y `swarm_usage`, más el prompt `register_app`.
+herramientas `apps_list`, `app_get`, `app_push`, `app_deploy`, `app_logs`, `app_purge`, `db_list`,
+`db_create`, `credentials_list`, `credential_add`, `credential_test` y `swarm_usage`, más el prompt `register_app`.
 El token nunca pasa por el asistente: `credential_add` lo lee de `gh auth token` o de una variable de entorno.
 
 ```bash
@@ -413,6 +460,11 @@ swarm mcp config      # configuración para Claude Desktop, Cursor y VS Code
 - `PUT /api/apps/{id}` - Actualizar aplicación
 - `DELETE /api/apps/{id}` - Eliminar aplicación
 - `POST /api/apps/{id}/deploy` - Desplegar aplicación
+- `POST /api/apps/{id}/purge` - Purgar una app efímera (carpeta, app y su base efímera)
+- `GET|POST /api/databases`, `PUT|DELETE /api/databases/{id}` - Bases de datos
+- `POST /api/databases/{id}/setup` - Crear la base y su usuario en el servidor
+- `POST /api/databases/{id}/drop` - `DROP` de la base y su usuario (con token de API, solo efímeras)
+- `GET /api/auth/login-request?scope=ephemeral` - Login del CLI con token restringido
 - `POST /api/webhooks/github` - Webhook de GitHub (sin sesión; autenticado por firma HMAC)
 - `GET /api/apps/{id}/deploy-token` - Token de despliegue de la app para GitHub Actions
 - `POST /api/ci/deploy` - Encolar un despliegue desde CI (Bearer: token de despliegue del repo)

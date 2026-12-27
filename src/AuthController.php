@@ -3,6 +3,8 @@
 use Psr\Http\Message\ResponseInterface as Response;
 use Psr\Http\Message\ServerRequestInterface as Request;
 
+require_once __DIR__ . '/TokenScope.php';
+
 class AuthController
 {
     public function __construct(private \PDO $pdo) {}
@@ -18,6 +20,12 @@ class AuthController
 
         $data  = $request->getParsedBody() ?? [];
         $label = $data['label'] ?? null;
+        try {
+            $scope = TokenScope::normalize($data['scope'] ?? null);
+        } catch (InvalidArgumentException $e) {
+            $response->getBody()->write(json_encode(['error' => $e->getMessage()]));
+            return $response->withHeader('Content-Type', 'application/json')->withStatus(400);
+        }
         $expiresAt = null;
         if (!empty($data['expires_in_days']) && is_numeric($data['expires_in_days'])) {
             $expiresAt = date('Y-m-d H:i:s', strtotime('+' . (int)$data['expires_in_days'] . ' days'));
@@ -28,7 +36,7 @@ class AuthController
         $name  = $_SESSION['user']['name'];
 
         $stmt = $this->pdo->prepare(
-            'INSERT INTO api_tokens (token, email, name, label, expires_at) VALUES (:token, :email, :name, :label, :expires_at)'
+            'INSERT INTO api_tokens (token, email, name, label, expires_at, scope) VALUES (:token, :email, :name, :label, :expires_at, :scope)'
         );
         $stmt->execute([
             'token'      => $token,
@@ -36,6 +44,7 @@ class AuthController
             'name'       => $name,
             'label'      => $label,
             'expires_at' => $expiresAt,
+            'scope'      => $scope,
         ]);
         $id = $this->pdo->lastInsertId();
 
@@ -44,6 +53,7 @@ class AuthController
             'token'      => $token,
             'label'      => $label,
             'expires_at' => $expiresAt,
+            'scope'      => $scope,
         ]));
         return $response->withHeader('Content-Type', 'application/json')->withStatus(201);
     }
@@ -59,7 +69,7 @@ class AuthController
         }
 
         $stmt = $this->pdo->prepare(
-            'SELECT id, label, expires_at, created_at FROM api_tokens WHERE email = :email ORDER BY id DESC'
+            'SELECT id, label, expires_at, scope, created_at FROM api_tokens WHERE email = :email ORDER BY id DESC'
         );
         $stmt->execute(['email' => $email]);
         $tokens = $stmt->fetchAll(\PDO::FETCH_ASSOC);
@@ -96,13 +106,19 @@ class AuthController
     // El CLI llama aquí para iniciar el flujo de login. Devuelve código + URL de aprobación.
     public function createLoginRequest(Request $request, Response $response): Response
     {
+        try {
+            $scope = TokenScope::normalize($request->getQueryParams()['scope'] ?? null);
+        } catch (InvalidArgumentException $e) {
+            $response->getBody()->write(json_encode(['error' => $e->getMessage()]));
+            return $response->withHeader('Content-Type', 'application/json')->withStatus(400);
+        }
         $code      = $this->generateCode();
         $expiresAt = date('Y-m-d H:i:s', strtotime('+5 minutes'));
 
         $stmt = $this->pdo->prepare(
-            'INSERT INTO login_requests (code, expires_at) VALUES (:code, :expires_at)'
+            'INSERT INTO login_requests (code, expires_at, scope) VALUES (:code, :expires_at, :scope)'
         );
-        $stmt->execute(['code' => $code, 'expires_at' => $expiresAt]);
+        $stmt->execute(['code' => $code, 'expires_at' => $expiresAt, 'scope' => $scope]);
 
         $scheme   = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
         $host     = $_SERVER['HTTP_HOST'] ?? 'localhost';
@@ -113,6 +129,7 @@ class AuthController
             'code'       => $code,
             'url'        => $url,
             'expires_in' => 300,
+            'scope'      => $scope,
         ]));
         return $response->withHeader('Content-Type', 'application/json');
     }
@@ -124,7 +141,7 @@ class AuthController
         $code = $args['code'];
 
         $stmt = $this->pdo->prepare(
-            'SELECT lr.approved, lr.expires_at, lr.token_id, t.token, t.email, t.name
+            'SELECT lr.approved, lr.expires_at, lr.token_id, t.token, t.email, t.name, t.scope
              FROM login_requests lr
              LEFT JOIN api_tokens t ON t.id = lr.token_id
              WHERE lr.code = :code LIMIT 1'
@@ -152,6 +169,7 @@ class AuthController
             'token'  => $row['token'],
             'email'  => $row['email'],
             'name'   => $row['name'],
+            'scope'  => $row['scope'],
         ]));
         return $response->withHeader('Content-Type', 'application/json');
     }
@@ -169,7 +187,7 @@ class AuthController
         $code = $args['code'];
 
         $stmt = $this->pdo->prepare(
-            'SELECT id, approved, expires_at FROM login_requests WHERE code = :code LIMIT 1'
+            'SELECT id, approved, expires_at, scope FROM login_requests WHERE code = :code LIMIT 1'
         );
         $stmt->execute(['code' => $code]);
         $row = $stmt->fetch(\PDO::FETCH_ASSOC);
@@ -195,13 +213,14 @@ class AuthController
         $name  = $_SESSION['user']['name'];
 
         $stmtToken = $this->pdo->prepare(
-            'INSERT INTO api_tokens (token, email, name, label) VALUES (:token, :email, :name, :label)'
+            'INSERT INTO api_tokens (token, email, name, label, scope) VALUES (:token, :email, :name, :label, :scope)'
         );
         $stmtToken->execute([
             'token' => $token,
             'email' => $email,
             'name'  => $name,
-            'label' => 'CLI login',
+            'label' => $row['scope'] ? "CLI login ({$row['scope']})" : 'CLI login',
+            'scope' => $row['scope'],
         ]);
         $tokenId = $this->pdo->lastInsertId();
 
@@ -227,8 +246,15 @@ class AuthController
         $name = htmlspecialchars($_SESSION['user']['name'], ENT_QUOTES, 'UTF-8');
         $email = htmlspecialchars($_SESSION['user']['email'], ENT_QUOTES, 'UTF-8');
 
+        $stmt = $this->pdo->prepare('SELECT scope FROM login_requests WHERE code = :code LIMIT 1');
+        $stmt->execute(['code' => $args['code']]);
+        $scope = $stmt->fetchColumn() ?: null;
+        $scopeText = $scope === TokenScope::EPHEMERAL
+            ? 'Restringido: solo apps y bases de datos efímeras (entornos de prueba)'
+            : 'Completo: lo mismo que puedes hacer en el dashboard';
+
         $html = file_get_contents(__DIR__ . '/../templates/auth-approve.html');
-        $html = str_replace(['{{code}}', '{{name}}', '{{email}}'], [$code, $name, $email], $html);
+        $html = str_replace(['{{code}}', '{{name}}', '{{email}}', '{{scope}}'], [$code, $name, $email, $scopeText], $html);
 
         $response->getBody()->write($html);
         return $response->withHeader('Content-Type', 'text/html');

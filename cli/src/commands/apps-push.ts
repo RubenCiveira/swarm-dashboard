@@ -14,6 +14,10 @@ export function registerAppsPush(appsCommand: Command): void {
     .option('--dry-run', 'Mostrar qué se enviaría sin ejecutar cambios')
     .option('--create-only', 'Fallar si la app ya existe')
     .option('--update-only', 'Fallar si la app no existe')
+    .option('--name <nombre>', 'Sustituye app.name (un descriptor para varios entornos de prueba)')
+    .option('--hostname <host>', 'Sustituye app.hostname')
+    .option('--database <nombre>', 'Sustituye app.database (nombre de swarm db list)')
+    .option('-e, --ephemeral', 'Crea la app como efímera (entorno de prueba purgable)')
     .addHelpText('after', `
 El tipo de build se decide al desplegar según la raíz del repo:
   composer.json → composer install    angular.json → ng build    package.json → npm run build
@@ -36,7 +40,10 @@ Proyecto npm/TypeScript (Vite, React, Vue...), ejemplo de descriptor:
 Formato completo: swarm cheatsheet`)
     .action(async (
       fichero: string,
-      opts: { host?: string; dryRun?: boolean; createOnly?: boolean; updateOnly?: boolean }
+      opts: {
+        host?: string; dryRun?: boolean; createOnly?: boolean; updateOnly?: boolean;
+        name?: string; hostname?: string; database?: string; ephemeral?: boolean;
+      }
     ) => {
       const absPath = path.resolve(fichero);
       if (!fs.existsSync(absPath)) {
@@ -57,7 +64,7 @@ Formato completo: swarm cheatsheet`)
           return;
         }
         const verb = result.action === 'created' ? 'creada' : 'actualizada';
-        console.log(chalk.green(`✓ App "${descriptor.app.name}" ${verb} (id: ${result.id})`));
+        console.log(chalk.green(`✓ App "${opts.name ?? descriptor.app.name}" ${verb} (id: ${result.id})`));
       } catch (err: unknown) {
         console.error(chalk.red(`✗ ${err instanceof Error ? err.message : String(err)}`));
         process.exit(1);

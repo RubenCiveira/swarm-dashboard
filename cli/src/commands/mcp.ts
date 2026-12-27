@@ -8,8 +8,12 @@ import { z } from 'zod';
 import { clientFromProfile } from '../client.js';
 import { fromJson, fromYaml, toYaml, type AppDescriptor } from '../descriptor.js';
 import {
+  DB_TYPES,
   GIT_PROVIDERS,
+  createDatabase,
   deployApp,
+  listDatabases,
+  purgeApp,
   getAppDescriptor,
   getDeployLogs,
   listApps,
@@ -23,6 +27,7 @@ const USAGE = `# swarm CLI — chuleta
 
 ## Sesión
 swarm login -h <url> [--profile <nombre>]   # login con Google (aprobación en navegador)
+swarm login -h <url> --scope ephemeral --profile ci   # token restringido a apps/bases efímeras (CI)
 swarm logout [--profile <nombre>]
 Variables: SWARM_SERVER, SWARM_TOKEN, SWARM_PROFILE
 
@@ -39,9 +44,28 @@ swarm apps pull <app> [-o fichero|-] [--format yaml|json]
 swarm apps push <fichero> [--dry-run] [--create-only|--update-only]
 swarm apps deploy <app>
 swarm apps logs <app> [-n N]
+swarm apps push <fichero> --name N --hostname H --database D --ephemeral   # entorno de prueba
 swarm apps clean <app> [-y]  |  swarm apps delete <app> [-y]
+swarm apps delete <app> --purge [-y]   # solo efímeras: carpeta + app + su base efímera (DROP)
 swarm webhook <app> [--create]   # webhook de GitHub para desplegar al hacer push
 swarm ci setup <app> [--print]   # GitHub Action de despliegue con condiciones previas
+
+## Bases de datos
+swarm db list [--json]
+swarm db create <nombre> [-t mariadb|pgsql] [--ephemeral] [--db-name x] [--user x] [--password-stdin] [--no-setup]
+  → registra y crea base + usuario; contraseña aleatoria si no se da (llega a la app con %DB_PASS%)
+swarm db drop <nombre> [-y] [--keep-record]   # DROP de base y usuario; por API solo efímeras
+
+## Entorno de prueba efímero (preparar → probar → borrar)
+swarm db create test-pr123 --ephemeral
+swarm apps push app.swarm.yaml --name test-pr123 --hostname <aleatorio>.<dominio> \
+  --database test-pr123 --ephemeral
+swarm apps deploy test-pr123
+<pruebas contra https://<aleatorio>.<dominio>>
+swarm apps delete test-pr123 --purge -y
+- ephemeral solo se fija al crear; el hostname tiene que ser nuevo (no puede existir su carpeta).
+- Base efímera: su base y su usuario tienen que ser nuevos en el servidor, y no se pueden renombrar.
+- Token --scope ephemeral: lee listados y solo crea/modifica/despliega/purga recursos efímeros.
 
 ## Descriptor (<app>.swarm.yaml)
 version: "1"
@@ -54,7 +78,8 @@ app:
   branch: main                    # opcional: rama a desplegar (por defecto la del repo)
   auto_deploy: true               # desplegar al hacer push a esa rama (webhook de GitHub)
   git_credential: github-personal # nombre de "swarm credentials list"
-  database_id: 3                  # opcional
+  database: mi-app-db             # opcional: nombre de "swarm db list" (o database_id: 3)
+  ephemeral: true                 # opcional, solo al crear: entorno de prueba purgable
   log:    { type: mono-json, path: var/log/app.log }
   traces: { type: otel-json, path: var/traces }
   cron:   { path: cron.php, period: "*/5 * * * *" }
@@ -247,6 +272,33 @@ function buildServer(host?: string): McpServer {
     },
     annotations: { readOnlyHint: true },
   }, safe(async ({ app, last }) => text(await getDeployLogs(client(), app, last))));
+
+  server.registerTool('app_purge', {
+    title: 'Purgar entorno efímero',
+    description:
+      'Borra una app efímera: su carpeta, su base de datos si también es efímera y no la usa otra app ' +
+      '(DROP de la base y del usuario, con todos sus datos) y la app. El servidor rechaza apps no efímeras.',
+    inputSchema: { app: z.string().describe('Nombre o id de la aplicación efímera') },
+    annotations: { destructiveHint: true },
+  }, safe(async ({ app }) => text(await purgeApp(client(), app))));
+
+  server.registerTool('db_list', {
+    title: 'Listar bases de datos',
+    description: 'Lista las bases de datos registradas (nombre, tipo, base, usuario, estado, efímera). Nunca devuelve la contraseña.',
+    annotations: { readOnlyHint: true },
+  }, safe(async () => text(await listDatabases(client()))));
+
+  server.registerTool('db_create', {
+    title: 'Crear base de datos',
+    description:
+      'Registra una base de datos y la crea en el servidor (base + usuario con permisos), con contraseña aleatoria. ' +
+      'Para entornos de prueba usa ephemeral: true y asóciala a la app con database: <nombre> en el descriptor.',
+    inputSchema: {
+      name: z.string().describe('Nombre en el dashboard; de él se derivan la base y el usuario'),
+      type: z.enum(DB_TYPES).default('mariadb'),
+      ephemeral: z.boolean().default(false).describe('Se borra al purgar la app'),
+    },
+  }, safe(async ({ name, type, ephemeral }) => text(await createDatabase(client(), { name, type, ephemeral }))));
 
   server.registerTool('credentials_list', {
     title: 'Listar credenciales Git',
