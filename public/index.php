@@ -181,7 +181,8 @@ $app->post('/api/apps/{id}/deploy', function (Request $request, Response $respon
 });
 
 $app->get('/api/apps/{id}/logs', function (Request $request, Response $response, $args) use ($appManager) {
-    $logs = $appManager->getDeploymentLogs($args['id']);
+    $limit = $request->getQueryParams()['limit'] ?? 10;
+    $logs = $appManager->getDeploymentLogs($args['id'], $limit);
     $response->getBody()->write(json_encode(['logs' => $logs]));
     return $response->withHeader('Content-Type', 'application/json');
 });

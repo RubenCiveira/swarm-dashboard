@@ -674,12 +674,14 @@ class AppManager {
         $stmt->execute([$appId, $logContent]);
     }
     
+    /** Most recent first (ties within the same second broken by insertion order). */
     public function getDeploymentLogs($appId, $limit = 10) {
+        $limit = max(1, min(100, (int) $limit));
         $stmt = $this->db->prepare("
             SELECT log_content, deployment_date 
             FROM deployment_logs 
             WHERE app_id = ? 
-            ORDER BY deployment_date DESC 
+            ORDER BY deployment_date DESC, id DESC 
             LIMIT ?
         ");
         $stmt->execute([$appId, $limit]);

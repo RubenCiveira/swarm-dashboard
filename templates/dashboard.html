@@ -3502,7 +3502,7 @@
             logsContent.textContent = result.logs
               .map(
                 (log) =>
-                  `[${new Date(log.deployment_date).toLocaleString()}]\n${
+                  `[${new Date(String(log.deployment_date).replace(' ', 'T') + 'Z').toLocaleString()}]\n${
                     log.log_content
                   }\n${"=".repeat(50)}\n`
               )
