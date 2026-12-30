@@ -48,7 +48,9 @@ function deployWithAngular($app)
         shell_exec("rm -rf {$publicDir}");
     }
     mkdir($publicDir, 0755, true);
-    shell_exec("cp -r {$distDir}/* {$publicDir}/");
+    // "dist/." and not "dist/*": the glob skips dotfiles, and the build's .htaccess (SPA rewrite,
+    // cache headers) would not be published
+    deployRun("cp -R " . escapeshellarg($distDir) . "/. " . escapeshellarg($publicDir) . "/", $log);
 
     $log .= "Archivos copiados a directorio public/\n";
 
