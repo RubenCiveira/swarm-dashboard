@@ -131,6 +131,8 @@ Se usa el primero que coincida, comprobando la raíz del repositorio:
 | `package.json` | `npm ci` (o `npm install` sin lock) + `npm run build` | la carpeta de build, copiada a `public/` |
 | ninguno | — | el repo tal cual |
 
+Si un comando del build termina con error (también un script de Composer como `post-install-cmd`/`post-update-cmd`, que suele lanzar migraciones), o si falla el cambio de rama del repositorio, el despliegue queda **fallido** y el log guarda la salida del comando. En Angular, un `ng build` fallido no toca el `public/` publicado.
+
 Los proyectos Node solo pueden ser **sitios estáticos** (SPA o generadores estáticos):
 Apache sirve `public/` y no se arranca ningún proceso Node. Node 22 se descarga
 automáticamente en `bin/` la primera vez.

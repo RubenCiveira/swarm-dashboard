@@ -1,6 +1,7 @@
 <?php
 
 require_once __DIR__ . '/NodeRuntime.php';
+require_once __DIR__ . '/DeployCommand.php';
 
 /**
  * Despliegue genérico de proyectos Node/TypeScript que generan un sitio estático
@@ -76,21 +77,10 @@ function deployWithNpm(array $app): string
     return $log;
 }
 
-/** Ejecuta un comando, añade su salida al log y lanza excepción si termina con error. */
+/** Ejecuta un comando, añade su salida al log y lanza excepción (con el log) si termina con error. */
 function npmRun(string $cmd, string &$log): void
 {
-    $output = [];
-    $code = 0;
-    exec("{$cmd} 2>&1", $output, $code);
-    if ($output) {
-        $log .= implode("\n", $output) . "\n";
-    }
-    if ($code === 127) {
-        throw new \RuntimeException("Comando no encontrado (código 127) con PATH=" . getenv('PATH') . ": {$cmd}");
-    }
-    if ($code !== 0) {
-        throw new \RuntimeException("El comando terminó con código {$code}: {$cmd}");
-    }
+    deployRun($cmd, $log);
 }
 
 /** Devuelve la carpeta de salida relativa al repo. */

@@ -1,5 +1,7 @@
 <?php
 
+require_once __DIR__ . '/DeployCommand.php';
+
 function deployWithComposer($app)
 {
     $logContent = "";
@@ -43,21 +45,21 @@ function deployWithComposer($app)
     }
 
     $hasLock = file_exists("{$app['directory']}/composer.lock");
-    // Instalar dependencias si existe composer.json
-    // if (file_exists($app['directory'] . '/composer.json')) {
-    if ($composerPath && file_exists($composerPath)) {
-        // Usar Composer descargado
-        $composerCmd = "{$phpExecutable} {$composerPath} install --no-dev --optimize-autoloader --no-interaction";
-        $output = shell_exec("cd {$app['directory']} && {$composerCmd} 2>&1");
-        $logContent .= "Instalando dependencias con Composer descargado:\n$output\n";
-    } else {
-        // Fallback a Composer del sistema
-        $composerCmd = "composer install --no-dev --optimize-autoloader --no-interaction";
-        $output = shell_exec("cd {$app['directory']} && {$composerCmd} 2>&1");
-        $logContent .= "Instalando dependencias con Composer del sistema:\n$output\n";
-    }
-    if( !$hasLock && file_exists("{$app['directory']}/composer.lock") ) {
-        unlink("{$app['directory']}/composer.lock");
+    $qDir = escapeshellarg($app['directory']);
+    // A failed install (or a failing post-install script: migrations, cache...) fails the deployment.
+    try {
+        if ($composerPath && file_exists($composerPath)) {
+            $logContent .= "Instalando dependencias con Composer descargado:\n";
+            $composerCmd = "{$phpExecutable} " . escapeshellarg($composerPath) . " install --no-dev --optimize-autoloader --no-interaction";
+        } else {
+            $logContent .= "Instalando dependencias con Composer del sistema:\n";
+            $composerCmd = "composer install --no-dev --optimize-autoloader --no-interaction";
+        }
+        deployRun("cd {$qDir} && {$composerCmd}", $logContent);
+    } finally {
+        if (!$hasLock && file_exists("{$app['directory']}/composer.lock")) {
+            unlink("{$app['directory']}/composer.lock");
+        }
     }
     return $logContent;
 }

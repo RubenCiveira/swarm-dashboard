@@ -3,6 +3,7 @@ require_once 'ConfigManager.php';
 require_once 'GitCredentialManager.php';
 require_once 'DatabaseManager.php';
 require_once 'ProxyRules.php';
+require_once __DIR__ . '/deployer/DeployCommand.php';
 
 class AppManager {
     private $db;
@@ -501,8 +502,10 @@ class AppManager {
                     throw new Exception("La rama '{$target}' no existe en el repositorio remoto");
                 }
                 // Resetear cambios locales y situarse en la rama
-                $output = shell_exec("cd {$app['directory']} && git reset --hard 2>&1 && git checkout -B {$qBranch} {$qRemote} 2>&1 && git reset --hard {$qRemote} 2>&1");
-                $logContent .= "Reseteando y actualizando repositorio (rama {$target}):\n$output\n";
+                // If the checkout fails (e.g. an untracked file of the old branch is tracked in the new
+                // one) the deployment fails: building would publish the previous code.
+                $logContent .= "Reseteando y actualizando repositorio (rama {$target}):\n";
+                deployRun("cd {$app['directory']} && git reset --hard && git checkout -B {$qBranch} {$qRemote} && git reset --hard {$qRemote}", $logContent);
 
                 // Verificar el estado final
                 $status = shell_exec("cd {$app['directory']} && ".$envGit . " git status --porcelain 2>&1");
@@ -533,23 +536,29 @@ class AppManager {
                 if ($code !== 0) {
                     throw new Exception("El commit {$sha} no pertenece a la rama {$current}");
                 }
-                $output = shell_exec("cd {$app['directory']} && git reset --hard {$qSha} 2>&1");
-                $logContent .= "Fijando el commit solicitado {$sha}:\n$output\n";
+                $logContent .= "Fijando el commit solicitado {$sha}:\n";
+                deployRun("cd {$app['directory']} && git reset --hard {$qSha}", $logContent);
             }
             $commit = trim((string)shell_exec("cd {$app['directory']} && git log -1 --format='%h %s' 2>&1"));
             $logContent .= "Commit desplegado: {$commit}\n";
             
             // Procesar archivo .env con variables de plantilla
             $this->deployConfigMaps($app, $database);
-            if (file_exists($app['directory'] . '/composer.json')) {
-                require_once __DIR__ . '/deployer/DeployComposer.php';
-                $logContent .= deployWithComposer($app);
-            } else if( file_exists($app['directory'] . '/angular.json')) {
-                require_once __DIR__ . '/deployer/DeployAngular.php';
-                $logContent .= deployWithAngular($app);
-            } else if (file_exists($app['directory'] . '/package.json')) {
-                require_once __DIR__ . '/deployer/DeployNpm.php';
-                $logContent .= deployWithNpm($app);
+            try {
+                if (file_exists($app['directory'] . '/composer.json')) {
+                    require_once __DIR__ . '/deployer/DeployComposer.php';
+                    $logContent .= deployWithComposer($app);
+                } else if( file_exists($app['directory'] . '/angular.json')) {
+                    require_once __DIR__ . '/deployer/DeployAngular.php';
+                    $logContent .= deployWithAngular($app);
+                } else if (file_exists($app['directory'] . '/package.json')) {
+                    require_once __DIR__ . '/deployer/DeployNpm.php';
+                    $logContent .= deployWithNpm($app);
+                }
+            } catch (DeployStepException $e) {
+                // The build output written before the failure goes to the saved log too
+                $logContent .= $e->getStepLog();
+                throw new Exception("Falló la compilación: " . $e->getMessage(), 0, $e);
             }
             $this->deployConfigMaps($app, $database);
             $logContent .= $this->deployProxyRules($app);

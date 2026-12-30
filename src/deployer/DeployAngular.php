@@ -1,6 +1,7 @@
 <?php
 
 require_once __DIR__ . '/NodeRuntime.php';
+require_once __DIR__ . '/DeployCommand.php';
 
 function deployWithAngular($app)
 {
@@ -9,34 +10,36 @@ function deployWithAngular($app)
 
     // Verificar que angular.json existe
     if (!file_exists($app['directory'] . '/angular.json')) {
-        return "No se encontró angular.json en {$app['directory']}";
+        throw new DeployStepException("No se encontró angular.json en {$app['directory']}", $log);
     }
+    $qDir = escapeshellarg($app['directory']);
 
     $log .= "Limpieando cache de npm...\n";
-    $cmd = "cd {$app['directory']} && {$nodeBin} {$npmBin} cache clean --force 2>&1";
-    $log .= shell_exec($cmd);
+    deployRun("cd {$qDir} && {$nodeBin} {$npmBin} cache clean --force", $log);
     $log .= "Instalando dependencias Angular con npm...\n";
-    $cmd = "cd {$app['directory']} && {$nodeBin} {$npmBin} install --no-audit --no-fund 2>&1";
-    $log .= shell_exec($cmd);
+    deployRun("cd {$qDir} && {$nodeBin} {$npmBin} install --no-audit --no-fund", $log);
 
     $log .= "Compilando proyecto con ng build...\n";
 
     // Usar npx local si existe
     $ngCmd = "{$nodeBin} {$npmBin} exec ng build --configuration=production";
-    $buildOutput = shell_exec("cd {$app['directory']} && {$ngCmd} 2>&1");
-    $log .= $buildOutput;
+    // A failed build stops here: the published public/ is left as it was.
+    deployRun("cd {$qDir} && {$ngCmd}", $log);
 
     // Obtener outputPath desde angular.json
     $angularJson = json_decode(file_get_contents($app['directory'] . '/angular.json'), true);
     $firstProject = array_key_first($angularJson['projects']);
     $outputPath = $angularJson['projects'][$firstProject]['architect']['build']['options']['outputPath'] ?? null;
     if (!$outputPath) {
-        return "No se pudo determinar el directorio de salida desde angular.json";
+        throw new DeployStepException("No se pudo determinar el directorio de salida desde angular.json", $log);
     }
 
     $distDir = "{$app['directory']}/{$outputPath}";
     if( file_exists($distDir.'/browser/index.html') ) {
         $distDir = $distDir . '/browser';
+    }
+    if (!is_dir($distDir)) {
+        throw new DeployStepException("El build no generó {$distDir}", $log);
     }
     $publicDir = "{$app['directory']}/public";
 
